@@ -117,6 +117,7 @@ def create_test_session(db):
 
     user = User(
         user_code=f"PT-{uuid.uuid4().hex[:8]}",
+        account_category="PARA_TEACHER",
         full_name="Storage Test Teacher",
         email=(
             f"storage-{uuid.uuid4().hex[:8]}"

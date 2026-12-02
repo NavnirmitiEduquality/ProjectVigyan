@@ -16,7 +16,7 @@ from app.services.user_management.service import (
 )
 
 
-EXPECTED_DATABASE = "vigyan_a2_test"
+EXPECTED_DATABASE = "vigyan_test"
 
 
 @pytest.fixture
@@ -247,6 +247,7 @@ def _count_effective_platform_owners():
         "disable_vs_remove",
     ],
 )
+@pytest.mark.database_commits
 def test_concurrent_owner_removal_preserves_last_owner(
     two_platform_owners,
     scenario,

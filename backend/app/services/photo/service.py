@@ -123,3 +123,7 @@ class PhotoService:
         """Delete a stored photo by its private storage key."""
 
         self.storage.delete(storage_key)
+
+    def read_photo(self, storage_key: str) -> bytes:
+        """Read processed photo bytes using a private storage key."""
+        return self.storage.read(storage_key)

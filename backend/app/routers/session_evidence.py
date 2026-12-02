@@ -12,6 +12,7 @@ from fastapi import (
     File,
     Form,
     HTTPException,
+    Response,
     UploadFile,
     status,
 )
@@ -30,7 +31,10 @@ from app.models import (
     TeachingSession,
     User,
 )
-from app.services.photo.processing import PhotoProcessingService
+from app.services.photo.processing import (
+    MAX_FILE_SIZE_BYTES,
+    PhotoProcessingService,
+)
 from app.services.photo.service import PhotoService
 from app.services.photo.storage.local import LocalPrivatePhotoStorage
 from app.services.session_evidence.service import (
@@ -216,12 +220,18 @@ def _build_photo_input(
         )
 
     try:
-        image_bytes = photo.file.read()
-    except Exception as exc:
+        image_bytes = photo.file.read(MAX_FILE_SIZE_BYTES + 1)
+    except OSError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Unable to read the uploaded photo.",
         ) from exc
+
+    if len(image_bytes) > MAX_FILE_SIZE_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail="Photo upload exceeds the 1 MiB limit.",
+        )
 
     return PhotoInput(
         image_bytes=image_bytes,
@@ -327,6 +337,80 @@ def get_session_evidence(
 
     return _serialize_session_evidence(evidence)
 
+# ------------------------------------------------------------------
+# GET EVIDENCE PHOTO
+# ------------------------------------------------------------------
+
+@router.get(
+    "/{session_id}/evidence/photo",
+    response_class=Response,
+)
+def get_session_evidence_photo(
+    session_id: UUID,
+    current_user: User = Depends(
+        require_permission("session_evidence.view"),
+    ),
+    db: Session = Depends(get_db),
+) -> Response:
+    """
+    Stream the private evidence photo after RBAC and school-scope checks.
+    """
+
+    _get_session(
+        session_id=session_id,
+        current_user=current_user,
+        db=db,
+    )
+
+    service = SessionEvidenceService(
+        photo_service=_get_photo_service(),
+    )
+
+    try:
+        evidence = service.get(
+            db=db,
+            teaching_session_id=session_id,
+        )
+    except (
+        TeachingSessionNotFoundError,
+        SessionEvidenceNotFoundError,
+    ) as exc:
+        _raise_service_http_error(exc)
+
+    photo_record = (
+        db.query(Photo)
+        .filter(Photo.id == evidence.photo_id)
+        .first()
+    )
+
+    if (
+        photo_record is None
+        or photo_record.photo_category != "SESSION_EVIDENCE"
+        or photo_record.content_type != "image/jpeg"
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Session evidence photo not found.",
+        )
+
+    try:
+        image_bytes = service.photo_service.read_photo(
+            photo_record.storage_key,
+        )
+    except (FileNotFoundError, OSError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Session evidence photo not found.",
+        ) from exc
+
+    return Response(
+        content=image_bytes,
+        media_type="image/jpeg",
+        headers={
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 # ------------------------------------------------------------------
 # GET ONE

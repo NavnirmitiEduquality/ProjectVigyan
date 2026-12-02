@@ -16,7 +16,7 @@ PROJECT_ROOT = BACKEND_DIR.parent
 COMPOSE_ENV = PROJECT_ROOT / ".env.compose"
 
 TEST_DATABASE = "vigyan_test"
-REQUIRED_REVISION = "a2_user_management"
+REQUIRED_REVISION = "d9a68c2f741b"
 
 REPORTING_TESTS = [
     "tests/test_reporting_assessment.py",

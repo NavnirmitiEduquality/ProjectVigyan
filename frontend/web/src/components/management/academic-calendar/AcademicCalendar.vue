@@ -8,7 +8,10 @@ import {
     createHoliday,
     updateHoliday,
     deactivateHoliday,
+    getPlanningCompliance,
+    rescheduleCalendarSession,
     type AcademicHoliday,
+    type PlanningCompliance,
 } from '../../../services/academicCalendar'
 import type {
     AcademicYear,
@@ -36,6 +39,18 @@ const canView = computed(
 const canViewAll = computed(
     () => props.currentUser?.permissions.includes('session_plan.view_all') ?? false,
 )
+const canUpdatePlans = computed(
+    () => props.currentUser?.permissions.includes('session_plan.update') ?? false,
+)
+const canViewPlanningCompliance = computed(
+    () => canViewAll.value && canView.value,
+)
+const canRescheduleSelectedSession = computed(() =>
+    canUpdatePlans.value
+    && Boolean(selectedSession.value)
+    && selectedSession.value?.para_teacher_id === props.currentUser?.user_id
+    && selectedSession.value?.derived_status === 'RESCHEDULE_REQUIRED',
+)
 const router = useRouter()
 const selectedTeacherId = ref('')
 const visibleMonth = ref(new Date())
@@ -44,6 +59,17 @@ const selectedSession = ref<CalendarSession | null>(null)
 const selectedDate = ref('')
 const isLoading = ref(false)
 const loadError = ref('')
+const rescheduleDate = ref('')
+const rescheduleStart = ref('')
+const rescheduleEnd = ref('')
+const rescheduleSaving = ref(false)
+const rescheduleError = ref('')
+const calendarActionMessage = ref('')
+const compliance = ref<PlanningCompliance[]>([])
+const complianceWeek = ref('')
+const complianceLoading = ref(false)
+const complianceError = ref('')
+const complianceLoaded = ref(false)
 
 const canViewClasses = computed(
     () => props.currentUser?.permissions.includes('class.view') ?? false,
@@ -510,6 +536,78 @@ function selectSession(session: CalendarSession) {
         ),
     )?.calendar_date ?? ''
     selectedSession.value = session
+    rescheduleDate.value = selectedDate.value
+    rescheduleStart.value = session.planned_start_time?.slice(0, 5) ?? ''
+    rescheduleEnd.value = session.planned_end_time?.slice(0, 5) ?? ''
+    rescheduleError.value = ''
+}
+
+async function rescheduleSelectedSession() {
+    const session = selectedSession.value
+    if (!session || !canRescheduleSelectedSession.value || rescheduleSaving.value) return
+
+    rescheduleError.value = ''
+    calendarActionMessage.value = ''
+    if (!rescheduleDate.value) {
+        rescheduleError.value = 'Select a new session date.'
+        return
+    }
+    if ((rescheduleStart.value && !rescheduleEnd.value)
+        || (!rescheduleStart.value && rescheduleEnd.value)) {
+        rescheduleError.value = 'Start and end times must be provided together.'
+        return
+    }
+    if (rescheduleStart.value && rescheduleEnd.value
+        && rescheduleEnd.value <= rescheduleStart.value) {
+        rescheduleError.value = 'End time must be later than start time.'
+        return
+    }
+
+    rescheduleSaving.value = true
+    try {
+        await rescheduleCalendarSession(session.session_plan_item_id, {
+            planned_date: rescheduleDate.value,
+            ...(rescheduleStart.value && rescheduleEnd.value
+                ? {
+                    planned_start_time: rescheduleStart.value,
+                    planned_end_time: rescheduleEnd.value,
+                }
+                : {}),
+        })
+        calendarActionMessage.value = 'Session rescheduled successfully.'
+        selectedDate.value = rescheduleDate.value
+        selectedSession.value = null
+        await loadCalendar()
+    } catch (reason) {
+        rescheduleError.value = reason instanceof Error
+            ? reason.message
+            : 'Unable to reschedule the session.'
+    } finally {
+        rescheduleSaving.value = false
+    }
+}
+
+async function loadCompliance() {
+    if (!canViewPlanningCompliance.value || complianceLoading.value) return
+
+    const date = parseDate(selectedDate.value || viewRange.value.start)
+    date.setDate(date.getDate() - ((date.getDay() + 6) % 7))
+    const weekStartDate = dateKey(date)
+
+    complianceLoading.value = true
+    complianceError.value = ''
+    complianceLoaded.value = true
+    complianceWeek.value = weekStartDate
+    try {
+        compliance.value = await getPlanningCompliance(weekStartDate)
+    } catch (reason) {
+        compliance.value = []
+        complianceError.value = reason instanceof Error
+            ? reason.message
+            : 'Unable to load planning compliance.'
+    } finally {
+        complianceLoading.value = false
+    }
 }
 
 async function loadFilterMetadata() {
@@ -699,6 +797,10 @@ onMounted(() => {
 
         <p v-if="metadataError" class="calendar-message">
             {{ metadataError }}
+        </p>
+
+        <p v-if="calendarActionMessage" class="calendar-message" role="status">
+            {{ calendarActionMessage }}
         </p>
 
         <p v-if="!canView" class="calendar-message" role="alert">
@@ -921,9 +1023,37 @@ onMounted(() => {
                             <dt>Status</dt>
                             <dd>{{ selectedSession.teaching_session_status || 'Not started' }}</dd>
                         </dl>
-                        <p class="calendar-inspector-note">
+                        <p v-if="canRescheduleSelectedSession" class="calendar-inspector-note">
+                            Reschedule this session if it could not be delivered as planned.
+                        </p>
+                        <p v-else-if="canUpdatePlans" class="calendar-inspector-note">
+                            Only the assigned Para Teacher can reschedule this session.
+                        </p>
+                        <p v-else class="calendar-inspector-note">
                             Session details are read-only in this calendar view.
                         </p>
+                        <form v-if="canRescheduleSelectedSession"
+                            class="calendar-reschedule-form" @submit.prevent="rescheduleSelectedSession">
+                            <label>
+                                New date
+                                <input v-model="rescheduleDate" type="date" required :disabled="rescheduleSaving" />
+                            </label>
+                            <label>
+                                Start time
+                                <input v-model="rescheduleStart" type="time" :disabled="rescheduleSaving" />
+                            </label>
+                            <label>
+                                End time
+                                <input v-model="rescheduleEnd" type="time" :disabled="rescheduleSaving" />
+                            </label>
+                            <p v-if="rescheduleError" class="calendar-error" role="alert">
+                                {{ rescheduleError }}
+                            </p>
+                            <button type="submit" class="calendar-session-open-button"
+                                :disabled="rescheduleSaving">
+                                {{ rescheduleSaving ? 'Rescheduling…' : 'Reschedule session' }}
+                            </button>
+                        </form>
                         <button v-if="props.currentUser?.permissions.includes('session_plan.view')" type="button"
                             class="calendar-session-open-button" @click="openSessionInPlanning(selectedSession)">
                             <span>View in Session Planning</span>
@@ -975,6 +1105,39 @@ onMounted(() => {
                             Choose a date or session in the calendar to see its details.
                         </p>
                     </template>
+                    <section v-if="canViewPlanningCompliance" class="calendar-compliance">
+                        <h3>Weekly Planning Compliance</h3>
+                        <p class="calendar-inspector-note">
+                            Shows each Para Teacher’s planned-session count against the existing weekly minimum.
+                        </p>
+                        <button type="button" class="calendar-session-open-button"
+                            :disabled="complianceLoading" @click="loadCompliance">
+                            {{ complianceLoading ? 'Loading…' : 'Check selected week' }}
+                        </button>
+                        <p v-if="complianceWeek" class="calendar-inspector-note">
+                            Week starting {{ complianceWeek }}
+                        </p>
+                        <p v-if="complianceError" class="calendar-error" role="alert">
+                            {{ complianceError }}
+                        </p>
+                        <p v-else-if="complianceLoading" class="calendar-empty" role="status">
+                            Loading planning compliance…
+                        </p>
+                        <p v-else-if="complianceLoaded && !compliance.length" class="calendar-empty">
+                            No planning compliance records are available for this week.
+                        </p>
+                        <ul v-else-if="compliance.length" class="calendar-compliance-list">
+                            <li v-for="result in compliance" :key="result.para_teacher_id">
+                                <span>
+                                    {{ paraTeachers.find(item => item.para_teacher_id === result.para_teacher_id)?.para_teacher_name
+                                        || result.para_teacher_id }}
+                                </span>
+                                <strong :class="{ 'is-met': result.minimum_met }">
+                                    {{ result.planned_session_count }} / {{ result.minimum_required }}
+                                </strong>
+                            </li>
+                        </ul>
+                    </section>
                 </aside>
             </div>
         </template>
@@ -1478,6 +1641,59 @@ onMounted(() => {
 
 .calendar-inspector {
     padding: 18px;
+}
+
+.calendar-reschedule-form {
+    display: grid;
+    gap: 10px;
+    margin: 14px 0;
+}
+
+.calendar-reschedule-form label {
+    display: grid;
+    gap: 5px;
+    color: var(--ov-text-muted);
+    font-size: 0.8rem;
+}
+
+.calendar-reschedule-form input {
+    min-width: 0;
+    padding: 8px;
+    border: 1px solid var(--ov-border);
+    border-radius: 6px;
+    background: var(--ov-bg-surface);
+    color: var(--ov-text-primary);
+}
+
+.calendar-compliance {
+    display: grid;
+    gap: 10px;
+    margin-top: 20px;
+    padding-top: 16px;
+    border-top: 1px solid var(--ov-border);
+}
+
+.calendar-compliance h3 {
+    margin: 0;
+}
+
+.calendar-compliance-list {
+    display: grid;
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.calendar-compliance-list li {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 0.8rem;
+}
+
+.calendar-compliance-list .is-met {
+    color: var(--ov-tag-accent-fg);
 }
 
 .calendar-inspector h3 {

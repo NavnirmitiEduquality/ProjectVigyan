@@ -160,6 +160,20 @@ export interface CalendarQuery {
   paraTeacherId?: string
 }
 
+export interface PlanningCompliance {
+  para_teacher_id: string
+  week_start_date: string
+  planned_session_count: number
+  minimum_required: number
+  minimum_met: boolean
+}
+
+export interface RescheduleCalendarSessionInput {
+  planned_date: string
+  planned_start_time?: string | null
+  planned_end_time?: string | null
+}
+
 export async function getCalendar(
   query: CalendarQuery,
 ): Promise<CalendarDay[]> {
@@ -221,6 +235,69 @@ export async function getCalendar(
   }
 
   return data as CalendarDay[]
+}
+
+export async function getPlanningCompliance(
+  weekStartDate: string,
+): Promise<PlanningCompliance[]> {
+  const token = getSessionToken()
+  if (!token) throw new Error('Your session is missing. Please sign in again.')
+
+  let response: Response
+  try {
+    response = await fetch(
+      `${apiBaseUrl}/academic-calendar/compliance/${encodeURIComponent(weekStartDate)}`,
+      { headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' } },
+    )
+  } catch {
+    throw new Error('Unable to reach the academic-calendar service.')
+  }
+
+  if (response.status === 401) throw new Error('Your session has expired. Please sign in again.')
+  if (response.status === 403) throw new Error('You do not have permission to view planning compliance.')
+  if (!response.ok) {
+    const body = await response.json().catch(() => null) as { detail?: string } | null
+    throw new Error(body?.detail || `Unable to load planning compliance (HTTP ${response.status}).`)
+  }
+
+  const data: unknown = await response.json()
+  if (!Array.isArray(data)) {
+    throw new Error('The academic-calendar service returned an invalid compliance response.')
+  }
+  return data as PlanningCompliance[]
+}
+
+export async function rescheduleCalendarSession(
+  itemId: string,
+  input: RescheduleCalendarSessionInput,
+): Promise<void> {
+  const token = getSessionToken()
+  if (!token) throw new Error('Your session is missing. Please sign in again.')
+
+  let response: Response
+  try {
+    response = await fetch(
+      `${apiBaseUrl}/academic-calendar/sessions/${encodeURIComponent(itemId)}/reschedule`,
+      {
+        method: 'PATCH',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(input),
+      },
+    )
+  } catch {
+    throw new Error('Unable to reach the academic-calendar service.')
+  }
+
+  if (response.status === 401) throw new Error('Your session has expired. Please sign in again.')
+  if (response.status === 403) throw new Error('You do not have permission to reschedule this session.')
+  if (!response.ok) {
+    const body = await response.json().catch(() => null) as { detail?: string } | null
+    throw new Error(body?.detail || `Unable to reschedule the session (HTTP ${response.status}).`)
+  }
 }
 
 export async function listHolidays(): Promise<AcademicHoliday[]> {

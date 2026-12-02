@@ -52,6 +52,15 @@ const routes: RouteRecordRaw[] = [
       },
     },
     {
+      path: '/teaching-sessions',
+      name: 'teaching-sessions',
+      component: RoutePlaceholder,
+      meta: {
+        requiresAuth: true,
+        section: 'teaching-sessions',
+      },
+    },
+    {
       path: '/academic-calendar',
       name: 'academic-calendar',
       component: RoutePlaceholder,
@@ -76,6 +85,24 @@ const routes: RouteRecordRaw[] = [
       meta: {
         requiresAuth: true,
         section: 'administration',
+      },
+    },
+    {
+      path: '/observations-inspections',
+      name: 'observations-inspections',
+      component: RoutePlaceholder,
+      meta: {
+        requiresAuth: true,
+        section: 'observations-inspections',
+      },
+    },
+    {
+      path: '/reports',
+      name: 'reports',
+      component: RoutePlaceholder,
+      meta: {
+        requiresAuth: true,
+        section: 'reports',
       },
     },
     {

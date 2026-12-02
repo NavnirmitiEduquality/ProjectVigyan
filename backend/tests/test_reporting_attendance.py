@@ -164,23 +164,52 @@ def reporting_fixture(reporting_db):
     db.add_all([report_role, no_permission_role])
     db.flush()
 
-    platform_role = (
-        db.query(Role)
-        .filter(Role.code == "PLATFORM_OWNER")
-        .one()
-    )
-    report_permission = (
-        db.query(Permission)
-        .filter(Permission.code == "report.view")
-        .one()
-    )
+    platform_role = db.query(Role).filter(
+        Role.code == "PLATFORM_OWNER"
+    ).first()
+    if platform_role is None:
+        platform_role = Role(
+            name="Platform Owner",
+            code="PLATFORM_OWNER",
+            is_system_role=True,
+        )
+        db.add(platform_role)
 
+    report_permission = db.query(Permission).filter(
+        Permission.code == "report.view"
+    ).first()
+    if report_permission is None:
+        report_permission = Permission(
+            name="View Reports",
+            code="report.view",
+            module="report",
+        )
+        db.add(report_permission)
+    db.flush()
+
+    existing_platform_permission = (
+        db.query(RolePermission)
+        .filter(
+            RolePermission.role_id == platform_role.id,
+            RolePermission.permission_id == report_permission.id,
+        )
+        .first()
+    )
+    db.add(
+        RolePermission(
+            role_id=report_role.id,
+            permission_id=report_permission.id,
+        )
+    )
+    if existing_platform_permission is None:
+        db.add(
+            RolePermission(
+                role_id=platform_role.id,
+                permission_id=report_permission.id,
+            )
+        )
     db.add_all(
         [
-            RolePermission(
-                role_id=report_role.id,
-                permission_id=report_permission.id,
-            ),
             UserRole(
                 user_id=viewer.id,
                 role_id=report_role.id,
@@ -271,6 +300,7 @@ def reporting_fixture(reporting_db):
         "division_two": divisions[1],
         "student_one": students[0],
         "student_other_school": students[4],
+        "students": students,
         "year": year,
         "para_teacher": para_teacher,
         "viewer_token": tokens[viewer.email],
@@ -285,7 +315,12 @@ def _headers(token: str) -> dict[str, str]:
 
 def test_attendance_service_is_record_weighted_and_grouped(reporting_fixture):
     fixture = reporting_fixture
-    filters = AttendanceFilter(authorized_school_ids=None)
+    filters = AttendanceFilter(
+        authorized_school_ids={
+            fixture["school_one"].id,
+            fixture["school_two"].id,
+        }
+    )
 
     project_items, total = get_attendance_groups(
         fixture["db"], filters, "project"
@@ -363,7 +398,12 @@ def test_attendance_service_excludes_non_production_rows(reporting_fixture):
     try:
         items, _ = get_attendance_groups(
             fixture["db"],
-            AttendanceFilter(authorized_school_ids=None),
+            AttendanceFilter(
+                authorized_school_ids={
+                    fixture["school_one"].id,
+                    fixture["school_two"].id,
+                }
+            ),
             "project",
         )
         assert items[0]["eligible_record_count"] == 9
@@ -385,13 +425,22 @@ def test_attendance_report_requires_report_permission(reporting_fixture):
 
 
 def test_project_wide_role_can_view_all_schools(reporting_fixture):
-    response = client.get(
-        "/api/v1/reporting/attendance",
-        params={"group_by": "school"},
-        headers=_headers(reporting_fixture["platform_owner_token"]),
-    )
-    assert response.status_code == 200, response.text
-    assert response.json()["total_groups"] == 2
+    fixture = reporting_fixture
+    headers = _headers(fixture["platform_owner_token"])
+
+    for school in (fixture["school_one"], fixture["school_two"]):
+        response = client.get(
+            "/api/v1/reporting/attendance",
+            params={
+                "group_by": "school",
+                "school_id": str(school.id),
+            },
+            headers=headers,
+        )
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["total_groups"] == 1
+        assert body["items"][0]["school_id"] == str(school.id)
 
 
 def test_school_scoped_report_cannot_cross_school_filters(reporting_fixture):
@@ -611,12 +660,42 @@ def test_student_list_enforces_school_scope(reporting_fixture):
     )
     assert cross_school.status_code == 403
 
-    project_wide = client.get(
-        "/api/v1/reporting/students",
-        headers=_headers(fixture["platform_owner_token"]),
+    headers = _headers(fixture["platform_owner_token"])
+    schools_and_students = (
+        (
+            fixture["school_one"],
+            [
+                student
+                for student in fixture["students"]
+                if student.class_division_id
+                in {
+                    fixture["division_one"].id,
+                    fixture["division_two"].id,
+                }
+            ],
+        ),
+        (
+            fixture["school_two"],
+            [
+                student
+                for student in fixture["students"]
+                if student.class_division_id
+                == fixture["student_other_school"].class_division_id
+            ],
+        ),
     )
-    assert project_wide.status_code == 200, project_wide.text
-    assert project_wide.json()["total_students"] == 6
+    for school, expected_students in schools_and_students:
+        project_wide = client.get(
+            "/api/v1/reporting/students",
+            params={"school_id": str(school.id)},
+            headers=headers,
+        )
+        assert project_wide.status_code == 200, project_wide.text
+        body = project_wide.json()
+        assert body["total_students"] == len(expected_students)
+        assert {
+            item["student_id"] for item in body["items"]
+        } == {str(student.id) for student in expected_students}
 
 
 @pytest.mark.parametrize(

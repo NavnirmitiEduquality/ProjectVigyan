@@ -8,6 +8,7 @@ from app.models import (
     SessionPlanItem,
     SessionPlanWeek,
     TeachingSession,
+    Topic,
     User,
     UserAssignment,
 )
@@ -18,6 +19,7 @@ from app.services.session_plan.service import (
     InvalidPlanningWeekError,
     MinimumWeeklySessionsError,
     MissingLessonPlanContentError,
+    SessionPlanTopicError,
     SessionPlanAccessError,
     SessionPlanAlreadyLinkedError,
     SessionPlanItemLockedError,
@@ -72,6 +74,7 @@ def create_para_teacher(
 ):
     user = User(
         user_code=f"TEST-PT-{uuid4().hex[:10]}",
+        account_category="PARA_TEACHER",
         full_name="Session Plan Test Teacher",
         email=f"session-plan-{uuid4().hex}@example.test",
         password_hash="test-password-hash",
@@ -95,6 +98,27 @@ def create_para_teacher(
     db.flush()
 
     return user
+
+
+def create_topic(
+    db,
+    *,
+    class_division_id,
+    created_by,
+    is_active=True,
+):
+    topic = Topic(
+        class_division_id=class_division_id,
+        name=f"Session Plan Topic {uuid4().hex[:8]}",
+        created_by=created_by.id,
+        is_active=is_active,
+        data_origin="TEST",
+    )
+
+    db.add(topic)
+    db.flush()
+
+    return topic
 
 
 def monday():
@@ -501,6 +525,107 @@ def test_plan_item_can_be_edited_before_session_starts(db):
 
     assert updated.planned_start_time == time(10, 0)
     assert updated.planned_end_time == time(10, 45)
+
+
+def test_create_item_accepts_topic_from_same_class_division(db):
+    service = SessionPlanService()
+    divisions = get_demo_class_divisions(db, 1)
+
+    teacher = create_para_teacher(
+        db,
+        school_id=divisions[0].school_id,
+    )
+    topic = create_topic(
+        db,
+        class_division_id=divisions[0].id,
+        created_by=teacher,
+    )
+    week = service.get_or_create_week(
+        db,
+        para_teacher_id=teacher.id,
+        week_start_date=monday(),
+        data_origin="TEST",
+    )
+
+    item = service.create_item(
+        db,
+        para_teacher_id=teacher.id,
+        session_plan_week_id=week.id,
+        class_division_id=divisions[0].id,
+        planned_date=monday(),
+        sequence_no=1,
+        topic_id=topic.id,
+        data_origin="TEST",
+    )
+
+    assert item.topic_id == topic.id
+
+
+def test_create_item_rejects_topic_from_another_class_division(db):
+    service = SessionPlanService()
+    divisions = get_demo_class_divisions(db, 2)
+
+    teacher = create_para_teacher(
+        db,
+        school_id=divisions[0].school_id,
+    )
+    topic = create_topic(
+        db,
+        class_division_id=divisions[1].id,
+        created_by=teacher,
+    )
+    week = service.get_or_create_week(
+        db,
+        para_teacher_id=teacher.id,
+        week_start_date=monday(),
+        data_origin="TEST",
+    )
+
+    with pytest.raises(SessionPlanTopicError):
+        service.create_item(
+            db,
+            para_teacher_id=teacher.id,
+            session_plan_week_id=week.id,
+            class_division_id=divisions[0].id,
+            planned_date=monday(),
+            sequence_no=1,
+            topic_id=topic.id,
+            data_origin="TEST",
+        )
+
+
+def test_create_item_rejects_inactive_topic(db):
+    service = SessionPlanService()
+    divisions = get_demo_class_divisions(db, 1)
+
+    teacher = create_para_teacher(
+        db,
+        school_id=divisions[0].school_id,
+    )
+    topic = create_topic(
+        db,
+        class_division_id=divisions[0].id,
+        created_by=teacher,
+        is_active=False,
+    )
+    week = service.get_or_create_week(
+        db,
+        para_teacher_id=teacher.id,
+        week_start_date=monday(),
+        data_origin="TEST",
+    )
+
+    with pytest.raises(SessionPlanTopicError):
+        service.create_item(
+            db,
+            para_teacher_id=teacher.id,
+            session_plan_week_id=week.id,
+            class_division_id=divisions[0].id,
+            planned_date=monday(),
+            sequence_no=1,
+            topic_id=topic.id,
+            data_origin="TEST",
+        )
 
 
 def test_rescheduling_linked_planned_session_synchronizes_teaching_session(db):

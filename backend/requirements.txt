@@ -6,7 +6,7 @@ argon2-cffi==25.1.0
 argon2-cffi-bindings==26.1.0
 cffi==2.1.1
 click==8.5.0
-dnspython==2.8.0
+dnspython==2.9.2
 email-validator==2.3.0
 fastapi==0.141.1
 greenlet==3.5.6
@@ -20,10 +20,9 @@ psycopg-binary==3.3.5
 pycparser==3.0
 pydantic==2.13.5
 pydantic_core==2.46.5
-PyJWT==2.14.0
 python-dotenv==1.2.3
 PyYAML==6.0.3
-Pillow==12.3.0
+Pillow==13.0.0
 olefile==0.47
 SQLAlchemy==2.0.54
 starlette==1.6.0
@@ -33,7 +32,7 @@ uvicorn==0.53.0
 uvloop==0.22.1
 watchfiles==1.2.0
 websockets==17.1
-pytest==8.4.2
+pytest==9.0.3
 httpx==0.28.1
 python-multipart==0.0.32
 openpyxl==3.1.5

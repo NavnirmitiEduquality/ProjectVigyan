@@ -20,3 +20,8 @@ class PhotoStorage(ABC):
     def exists(self, storage_key: str) -> bool:
         """Return whether a stored photo exists."""
         raise NotImplementedError
+
+    @abstractmethod
+    def read(self, storage_key: str) -> bytes:
+        """Read a stored photo by its storage key."""
+        raise NotImplementedError

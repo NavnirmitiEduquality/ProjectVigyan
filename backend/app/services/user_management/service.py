@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -10,7 +10,7 @@ from pydantic import (
     TypeAdapter,
     ValidationError as PydanticValidationError,
 )
-from app.models import AuthSession, Role, User, UserRole
+from app.models import AuthSession, Role, School, User, UserAssignment, UserRole
 from app.services.audit import AuditService
 from app.services.auth_service import hash_password
 
@@ -408,6 +408,13 @@ class UserManagementService:
 
         self._get_user_for_update(user_id)
 
+        if role.code == "PARA_TEACHER" and self.db.query(School.id).filter(
+            School.para_teacher_id == user_id
+        ).first():
+            raise ConflictError(
+                "Unassign the Para-Teacher from their school before removing the role."
+            )
+
         user_role = (
             self.db.query(UserRole)
             .filter(
@@ -442,6 +449,137 @@ class UserManagementService:
         )
 
         return user_role
+
+    def list_para_teacher_school_assignments(
+        self,
+        authorized_school_ids: set[uuid.UUID] | None = None,
+    ) -> list[tuple[School, User]]:
+        query = self.db.query(School, User).join(
+            User,
+            User.id == School.para_teacher_id,
+        )
+        if authorized_school_ids is not None:
+            query = query.filter(School.id.in_(authorized_school_ids))
+        return query.order_by(School.school_name, School.id).all()
+
+    def assign_school_to_para_teacher(
+        self,
+        *,
+        actor: User,
+        user_id: uuid.UUID,
+        school_id: uuid.UUID,
+    ) -> School:
+        teacher = self._get_user_for_update(user_id)
+        if (
+            teacher.account_category != "PARA_TEACHER"
+            or teacher.status != "ACTIVE"
+            or not self.db.query(UserRole.id)
+            .join(Role, Role.id == UserRole.role_id)
+            .filter(
+                UserRole.user_id == teacher.id,
+                UserRole.is_active.is_(True),
+                Role.code == "PARA_TEACHER",
+            )
+            .first()
+        ):
+            raise ValidationError(
+                "Select an active user with the Para-Teacher role."
+            )
+
+        school = (
+            self.db.query(School)
+            .filter(School.id == school_id)
+            .with_for_update()
+            .first()
+        )
+        if school is None:
+            raise NotFoundError("School not found.")
+
+        if school.para_teacher_id is not None:
+            existing_teacher = self.db.get(User, school.para_teacher_id)
+            name = existing_teacher.full_name if existing_teacher else "another teacher"
+            raise ConflictError(
+                f"{school.school_name} is already assigned to {name}. "
+                "Unassign them before assigning another Para-Teacher."
+            )
+
+        today = date.today()
+        school.para_teacher_id = teacher.id
+        previous_assignments = (
+            self.db.query(UserAssignment)
+            .filter(
+                UserAssignment.user_id == teacher.id,
+                UserAssignment.scope_type == "SCHOOL",
+                UserAssignment.school_id == school.id,
+                UserAssignment.is_active.is_(True),
+            )
+            .all()
+        )
+        for assignment in previous_assignments:
+            assignment.is_active = False
+            assignment.end_date = max(assignment.start_date, today)
+        self.db.add(
+            UserAssignment(
+                user_id=teacher.id,
+                scope_type="SCHOOL",
+                school_id=school.id,
+                start_date=today,
+                is_active=True,
+            )
+        )
+        self.audit.record(
+            actor_id=actor.id,
+            action="PARA_TEACHER_SCHOOL_ASSIGNED",
+            target_type="SCHOOL",
+            target_id=school.id,
+            metadata={"para_teacher_id": str(teacher.id)},
+        )
+        self.db.flush()
+        return school
+
+    def unassign_school_from_para_teacher(
+        self,
+        *,
+        actor: User,
+        user_id: uuid.UUID,
+        school_id: uuid.UUID,
+    ) -> None:
+        teacher = self._get_user_for_update(user_id)
+        school = (
+            self.db.query(School)
+            .filter(School.id == school_id)
+            .with_for_update()
+            .first()
+        )
+        if school is None:
+            raise NotFoundError("School not found.")
+        if school.para_teacher_id != teacher.id:
+            raise NotFoundError("Para-Teacher school assignment not found.")
+
+        school.para_teacher_id = None
+        today = date.today()
+        assignments = (
+            self.db.query(UserAssignment)
+            .filter(
+                UserAssignment.user_id == teacher.id,
+                UserAssignment.scope_type == "SCHOOL",
+                UserAssignment.school_id == school.id,
+                UserAssignment.is_active.is_(True),
+            )
+            .all()
+        )
+        for assignment in assignments:
+            assignment.is_active = False
+            assignment.end_date = max(assignment.start_date, today)
+
+        self.audit.record(
+            actor_id=actor.id,
+            action="PARA_TEACHER_SCHOOL_UNASSIGNED",
+            target_type="SCHOOL",
+            target_id=school.id,
+            metadata={"para_teacher_id": str(teacher.id)},
+        )
+        self.db.flush()
 
     def _allocate_user_code(self, prefix: str) -> str:
         row = self.db.execute(

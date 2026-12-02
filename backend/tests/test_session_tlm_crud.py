@@ -13,10 +13,14 @@ from app.database import SessionLocal
 from app.main import app
 from app.models import (
     ClassDivision,
+    Photo,
     SessionTLM,
     Student,
     TeachingSession,
     TLM,
+)
+from app.services.photo.processing import (
+    MAX_FILE_SIZE_BYTES,
 )
 
 load_dotenv()
@@ -31,11 +35,11 @@ if not DEMO_PASSWORD:
 
 client = TestClient(app)
 
-PT001_EMAIL = "pt001@demo.vigyan.com"
-PT002_EMAIL = "pt002@demo.vigyan.com"
+PT001_EMAIL = "vigyan.dashboard.qa@example.com"
+PT002_EMAIL = "pt-session-plan-8e9eef107f38@test.vigyan.com"
 MANAGEMENT_EMAIL = "management@demo.vigyan.com"
 STEM_EMAIL = "stem@demo.vigyan.com"
-DATA_MANAGER_EMAIL = "dm001@demo.vigyan.com"
+DATA_MANAGER_EMAIL = "vigyan.datamanger.qa@example.com"
 
 
 # ------------------------------------------------------------------
@@ -76,7 +80,7 @@ def optional_auth_headers(email: str) -> dict[str, str] | None:
 
     assert response.status_code == 200, response.text
 
-    token = response.json()["access_token"]
+    token = response.json()["session_token"]
 
     return {
         "Authorization": f"Bearer {token}",
@@ -431,6 +435,7 @@ def prepare_session_for_completion_without_tlm(
 def test_get_session_tlms_requires_authentication():
     session_id = str(uuid.uuid4())
 
+    headers = auth_headers(PT001_EMAIL)
     response = client.get(
         f"/api/v1/sessions/{session_id}/tlms",
     )
@@ -601,6 +606,143 @@ def test_data_manager_can_delete_session_tlm():
     assert response.content == b""
 
     assert get_session_tlm_count(session_id) == 0
+
+
+def test_create_session_tlm_with_oversized_photo_is_rejected():
+    session_id = create_in_progress_session()
+    tlm = get_active_tlm()
+
+    response = client.post(
+        f"/api/v1/sessions/{session_id}/tlms",
+        headers=auth_headers(PT001_EMAIL),
+        data={
+            "tlm_id": str(tlm.id),
+            "quantity": "1",
+            "usage": "Used for the activity.",
+            **photo_form_data(),
+        },
+        files={
+            "photo": (
+                "oversized.jpg",
+                b"x" * (MAX_FILE_SIZE_BYTES + 1),
+                "image/jpeg",
+            ),
+        },
+    )
+
+    assert response.status_code == 413
+    assert response.json()["detail"] == (
+        "Photo upload exceeds the 1 MiB limit."
+    )
+    assert get_session_tlm_count(session_id) == 0
+
+
+def test_tlm_catalogue_authorized_fields_filtering_and_ordering():
+    db = SessionLocal()
+    try:
+        suffix = uuid.uuid4().hex
+        active = TLM(
+            name=f"Catalogue Alpha {suffix}",
+            description="Active catalogue record",
+            is_active=True,
+            data_origin="PRODUCTION",
+        )
+        inactive = TLM(
+            name=f"Catalogue Inactive {suffix}",
+            description="Inactive catalogue record",
+            is_active=False,
+            data_origin="PRODUCTION",
+        )
+        na = TLM(
+            name="NA - No TLM Used",
+            description="No TLM was used",
+            is_active=True,
+            data_origin="PRODUCTION",
+        )
+        existing_na = (
+            db.query(TLM).filter(TLM.name == "NA - No TLM Used").first()
+        )
+        if existing_na is not None:
+            existing_na.is_active = True
+            existing_na.data_origin = "PRODUCTION"
+        else:
+            db.add(na)
+        db.add_all([active, inactive])
+        db.commit()
+        active_id = str(active.id)
+        inactive_id = str(inactive.id)
+    finally:
+        db.close()
+
+    headers = auth_headers(PT001_EMAIL)
+    response = client.get(
+        "/api/v1/tlms",
+        headers=headers,
+    )
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert all(set(item) == {"id", "name", "description"} for item in data)
+    names = [item["name"] for item in data]
+    assert names == sorted(names)
+    assert active_id in [item["id"] for item in data]
+    assert inactive_id not in [item["id"] for item in data]
+    assert "NA - No TLM Used" in names
+
+    db = SessionLocal()
+    try:
+        db.query(TLM).filter(TLM.id == uuid.UUID(active_id)).delete()
+        db.query(TLM).filter(TLM.id == uuid.UUID(inactive_id)).delete()
+        db.commit()
+    finally:
+        db.close()
+
+
+def test_tlm_catalogue_requires_permission():
+    from app.models import (
+        Permission,
+        Role,
+        RolePermission,
+    )
+
+    headers = auth_headers(PT001_EMAIL)
+    db = SessionLocal()
+    try:
+        permission = (
+            db.query(Permission).filter(Permission.code == "tlm.view").first()
+        )
+        role = (
+            db.query(Role).filter(Role.code == "PARA_TEACHER").first()
+        )
+        assert permission is not None
+        assert role is not None
+        link = (
+            db.query(RolePermission)
+            .filter(
+                RolePermission.role_id == role.id,
+                RolePermission.permission_id == permission.id,
+            )
+            .first()
+        )
+        if link is not None:
+            db.delete(link)
+            db.commit()
+
+        response = client.get(
+            "/api/v1/tlms",
+            headers=headers,
+        )
+        assert response.status_code == 403
+
+        if link is not None:
+            db.add(
+                RolePermission(
+                    role_id=role.id,
+                    permission_id=permission.id,
+                )
+            )
+            db.commit()
+    finally:
+        db.close()
 
 
 # ------------------------------------------------------------------
@@ -1077,6 +1219,243 @@ def test_tlm_photo_can_be_uploaded():
     data = response.json()
 
     assert data["photo_id"] is not None
+
+def test_get_session_tlm_photo_requires_authentication():
+    session_id = create_in_progress_session()
+    tlm = get_active_tlm()
+
+    create_response = client.post(
+        f"/api/v1/sessions/{session_id}/tlms",
+        headers=auth_headers(PT001_EMAIL),
+        data={
+            "tlm_id": str(tlm.id),
+            "quantity": "1",
+            **photo_form_data(),
+        },
+        files={
+            "photo": (
+                "activity.jpg",
+                jpeg_bytes(),
+                "image/jpeg",
+            ),
+        },
+    )
+    assert create_response.status_code == 201
+
+    session_tlm_id = create_response.json()["id"]
+
+    response = client.get(
+        f"/api/v1/sessions/{session_id}/tlms/"
+        f"{session_tlm_id}/photo",
+    )
+
+    assert response.status_code == 401
+
+
+def test_get_session_tlm_photo_returns_jpeg():
+    session_id = create_in_progress_session()
+    tlm = get_active_tlm()
+    expected_photo = jpeg_bytes()
+
+    create_response = client.post(
+        f"/api/v1/sessions/{session_id}/tlms",
+        headers=auth_headers(PT001_EMAIL),
+        data={
+            "tlm_id": str(tlm.id),
+            "quantity": "1",
+            **photo_form_data(),
+        },
+        files={
+            "photo": (
+                "activity.jpg",
+                expected_photo,
+                "image/jpeg",
+            ),
+        },
+    )
+    assert create_response.status_code == 201
+
+    session_tlm_id = create_response.json()["id"]
+
+    from app.routers.session_tlm import _get_photo_service
+
+    db = SessionLocal()
+    try:
+        session_tlm = db.query(SessionTLM).filter(
+            SessionTLM.id == uuid.UUID(session_tlm_id)
+        ).first()
+        photo = db.query(Photo).filter(
+            Photo.id == session_tlm.photo_id
+        ).first()
+
+        storage = _get_photo_service().storage
+        storage_path = storage._resolve_safe_path(
+            photo.storage_key
+        )
+        storage_path.write_bytes(expected_photo)
+    finally:
+        db.close()
+
+    response = client.get(
+        f"/api/v1/sessions/{session_id}/tlms/"
+        f"{session_tlm_id}/photo",
+        headers=auth_headers(PT001_EMAIL),
+    )
+
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "image/jpeg"
+    assert response.headers["cache-control"] == "private, no-store"
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.content == expected_photo
+
+
+def test_get_session_tlm_photo_returns_404_without_photo():
+    session_id = create_in_progress_session()
+    create_response = create_session_tlm(session_id)
+
+    assert create_response.status_code == 201
+
+    session_tlm_id = create_response.json()["id"]
+
+    response = client.get(
+        f"/api/v1/sessions/{session_id}/tlms/"
+        f"{session_tlm_id}/photo",
+        headers=auth_headers(PT001_EMAIL),
+    )
+
+    assert response.status_code == 404
+
+
+def test_get_session_tlm_photo_returns_404_when_file_missing():
+    session_id = create_in_progress_session()
+    tlm = get_active_tlm()
+
+    create_response = client.post(
+        f"/api/v1/sessions/{session_id}/tlms",
+        headers=auth_headers(PT001_EMAIL),
+        data={
+            "tlm_id": str(tlm.id),
+            "quantity": "1",
+            **photo_form_data(),
+        },
+        files={
+            "photo": (
+                "activity.jpg",
+                jpeg_bytes(),
+                "image/jpeg",
+            ),
+        },
+    )
+    assert create_response.status_code == 201
+
+    session_tlm_id = create_response.json()["id"]
+
+    from app.routers.session_tlm import _get_photo_service
+
+    db = SessionLocal()
+    try:
+        session_tlm = db.query(SessionTLM).filter(
+            SessionTLM.id == uuid.UUID(session_tlm_id)
+        ).first()
+        photo = db.query(Photo).filter(
+            Photo.id == session_tlm.photo_id
+        ).first()
+
+        storage = _get_photo_service().storage
+        storage_path = storage._resolve_safe_path(
+            photo.storage_key
+        )
+        storage_path.unlink()
+    finally:
+        db.close()
+
+    response = client.get(
+        f"/api/v1/sessions/{session_id}/tlms/"
+        f"{session_tlm_id}/photo",
+        headers=auth_headers(PT001_EMAIL),
+    )
+
+    assert response.status_code == 404
+
+
+def test_get_session_tlm_photo_rejects_wrong_category():
+    session_id = create_in_progress_session()
+    tlm = get_active_tlm()
+
+    create_response = client.post(
+        f"/api/v1/sessions/{session_id}/tlms",
+        headers=auth_headers(PT001_EMAIL),
+        data={
+            "tlm_id": str(tlm.id),
+            "quantity": "1",
+            **photo_form_data(),
+        },
+        files={
+            "photo": (
+                "activity.jpg",
+                jpeg_bytes(),
+                "image/jpeg",
+            ),
+        },
+    )
+    assert create_response.status_code == 201
+
+    session_tlm_id = create_response.json()["id"]
+
+    db = SessionLocal()
+    try:
+        session_tlm = db.query(SessionTLM).filter(
+            SessionTLM.id == uuid.UUID(session_tlm_id)
+        ).first()
+        photo = db.query(Photo).filter(
+            Photo.id == session_tlm.photo_id
+        ).first()
+
+        photo.photo_category = "SESSION_EVIDENCE"
+        db.commit()
+    finally:
+        db.close()
+
+    response = client.get(
+        f"/api/v1/sessions/{session_id}/tlms/"
+        f"{session_tlm_id}/photo",
+        headers=auth_headers(PT001_EMAIL),
+    )
+
+    assert response.status_code == 404
+
+
+def test_session_tlm_photo_cannot_be_accessed_through_another_session():
+    session_one = create_in_progress_session()
+    session_two = create_in_progress_session()
+
+    create_response = client.post(
+        f"/api/v1/sessions/{session_one}/tlms",
+        headers=auth_headers(PT001_EMAIL),
+        data={
+            "tlm_id": str(get_active_tlm().id),
+            "quantity": "1",
+            **photo_form_data(),
+        },
+        files={
+            "photo": (
+                "activity.jpg",
+                jpeg_bytes(),
+                "image/jpeg",
+            ),
+        },
+    )
+    assert create_response.status_code == 201
+
+    session_tlm_id = create_response.json()["id"]
+
+    response = client.get(
+        f"/api/v1/sessions/{session_two}/tlms/"
+        f"{session_tlm_id}/photo",
+        headers=auth_headers(PT001_EMAIL),
+    )
+
+    assert response.status_code == 404
 
 
 def test_non_jpeg_photo_is_rejected():

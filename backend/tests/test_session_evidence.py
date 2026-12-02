@@ -40,6 +40,7 @@ def create_test_data(db):
 
     user = User(
         user_code=f"PT-{uuid.uuid4().hex[:8]}",
+        account_category="PARA_TEACHER",
         full_name="Test Para Teacher",
         email=f"evidence-{uuid.uuid4().hex[:8]}@example.com",
         password_hash="test-password-hash",

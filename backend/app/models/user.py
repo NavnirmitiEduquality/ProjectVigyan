@@ -130,6 +130,15 @@ class User(Base):
         back_populates="para_teacher",
     )
 
+    created_topics = relationship(
+        "Topic",
+        back_populates="creator",
+    )
+
+    session_topic_progress_records = relationship(
+        "SessionTopicProgress",
+        back_populates="para_teacher",
+    )
 
 class UserRole(Base):
     __tablename__ = "user_roles"

@@ -6,7 +6,7 @@ export interface LoginResponse {
   session_token: string
 }
 
-export type AuthErrorKind = 'invalid-credentials' | 'inactive' | 'network' | 'server' | 'forbidden'
+export type AuthErrorKind = 'invalid-credentials' | 'inactive' | 'network' | 'server' | 'forbidden' | 'rate-limited'
 
 export interface AuthError extends Error {
   kind: AuthErrorKind
@@ -56,6 +56,14 @@ export async function login(email: string, password: string): Promise<LoginRespo
 
   if (response.status === 401) {
     throw createAuthError('invalid-credentials', 'Invalid email or password.', response.status)
+  }
+
+  if (response.status === 429) {
+    const retryAfter = response.headers.get('Retry-After')
+    const message = retryAfter
+      ? `Too many login attempts. Try again in ${retryAfter} seconds.`
+      : 'Too many login attempts. Please wait before trying again.'
+    throw createAuthError('rate-limited', message, response.status)
   }
 
   if (response.status === 403) {

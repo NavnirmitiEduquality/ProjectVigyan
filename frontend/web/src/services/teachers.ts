@@ -37,10 +37,23 @@ export interface SchoolTeacher {
   school_id: string
   status: 'ACTIVE' | 'INACTIVE'
   subjects: string[]
+  subject_assignments: Array<{
+    id: string
+    subject: 'SCIENCE' | 'EVS'
+    is_active: boolean
+  }>
 }
 
 export interface School {
   id: string
+  school_name: string
+}
+
+export interface ParaTeacherSchoolAssignment {
+  teacher_id: string
+  teacher_code: string
+  teacher_name: string
+  school_id: string
   school_name: string
 }
 
@@ -54,14 +67,22 @@ export class TeacherServiceError extends Error {
   }
 }
 
-async function request<T>(path: string): Promise<T> {
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const token = getSessionToken()
   if (!token) throw new TeacherServiceError('Your session is missing. Please sign in again.')
 
   let response: Response
   try {
+    const headers = new Headers(init.headers)
+    headers.set('Authorization', `Bearer ${token}`)
+    headers.set('Accept', 'application/json')
+    if (init.body && !(init.body instanceof FormData)) {
+      headers.set('Content-Type', 'application/json')
+    }
+
     response = await fetch(`${apiBaseUrl}${path}`, {
-      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+      ...init,
+      headers,
     })
   } catch {
     throw new TeacherServiceError('Unable to reach the teachers service.')
@@ -79,6 +100,7 @@ async function request<T>(path: string): Promise<T> {
     throw new TeacherServiceError(detail || `Unable to complete the request (HTTP ${response.status}).`, response.status)
   }
 
+  if (response.status === 204) return undefined as T
   try {
     return await response.json() as T
   } catch {
@@ -106,3 +128,55 @@ export async function listParaTeachers(): Promise<ParaTeacher[]> {
 
 export const listSchoolTeachers = () => request<SchoolTeacher[]>('/school-teachers')
 export const listTeacherSchools = () => request<School[]>('/schools')
+
+export const listParaTeacherSchoolAssignments = () =>
+  request<ParaTeacherSchoolAssignment[]>('/users/para-teachers/school-assignments')
+
+export const assignSchoolToParaTeacher = (teacherId: string, schoolId: string) =>
+  request<ParaTeacherSchoolAssignment>(
+    `/users/para-teachers/${encodeURIComponent(teacherId)}/school-assignments`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ school_id: schoolId }),
+    },
+  )
+
+export const unassignSchoolFromParaTeacher = (teacherId: string, schoolId: string) =>
+  request<void>(
+    `/users/para-teachers/${encodeURIComponent(teacherId)}/school-assignments/${encodeURIComponent(schoolId)}`,
+    { method: 'DELETE' },
+  )
+
+export const createSchoolTeacher = (input: { full_name: string; school_id: string }) =>
+  request<SchoolTeacher>('/school-teachers', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  })
+
+export const updateSchoolTeacherStatus = (teacherId: string, active: boolean) =>
+  request<SchoolTeacher>(
+    `/school-teachers/${encodeURIComponent(teacherId)}/status?active=${active}`,
+    { method: 'PATCH' },
+  )
+
+export const addSchoolTeacherSubject = (
+  teacherId: string,
+  subject: 'SCIENCE' | 'EVS',
+) =>
+  request<{ id: string; subject: 'SCIENCE' | 'EVS'; is_active: boolean }>(
+    `/school-teachers/${encodeURIComponent(teacherId)}/subjects`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ subject }),
+    },
+  )
+
+export const updateSchoolTeacherSubject = (
+  teacherId: string,
+  subjectId: string,
+  active: boolean,
+) =>
+  request<{ id: string; subject: 'SCIENCE' | 'EVS'; is_active: boolean }>(
+    `/school-teachers/${encodeURIComponent(teacherId)}/subjects/${encodeURIComponent(subjectId)}?active=${active}`,
+    { method: 'PATCH' },
+  )

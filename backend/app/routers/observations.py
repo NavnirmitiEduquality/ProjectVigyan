@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
+from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
@@ -22,12 +23,15 @@ from app.models import (
     ClassroomObservation,
     ObservationReportCorrection,
     PendingReportNotification,
+    Role,
+    School,
     SchoolTeacher,
     SchoolTeacherSubject,
     STEMInspection,
     UserAssignment,
     PlanningNotification,
     User,
+    UserRole,
     Photo,
 )
 from app.services.observation_service import (
@@ -59,13 +63,22 @@ class SubjectInput(BaseModel):
     subject: str
 
 
+class TeacherSubjectAssignmentResponse(BaseModel):
+    id: UUID
+    subject: str
+    is_active: bool
+
+
 class TeacherResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: UUID
     full_name: str
     school_id: UUID
     status: str
-    subjects: list[str] = []
+    subjects: list[str] = Field(default_factory=list)
+    subject_assignments: list[TeacherSubjectAssignmentResponse] = Field(
+        default_factory=list,
+    )
 
 
 class LinkInput(BaseModel):
@@ -82,6 +95,22 @@ class RecordResponse(BaseModel):
     observed_at: datetime | None = None
     inspected_at: datetime | None = None
     report_status: str
+
+
+class ObservationTargetResponse(BaseModel):
+    teacher_type: Literal["PARA_TEACHER", "SCHOOL_TEACHER"]
+    id: UUID
+    full_name: str
+    school_id: UUID
+    school_name: str
+    subjects: list[str] = Field(default_factory=list)
+
+
+class InspectionTeacherResponse(BaseModel):
+    id: UUID
+    full_name: str
+    school_id: UUID
+    school_name: str
 
 
 def _service() -> ObservationService:
@@ -220,6 +249,52 @@ def _require_school_teacher_scope(
         )
 
 
+def _eligible_para_teachers(
+    db: Session,
+    current_user: User,
+    *,
+    inspection: bool = False,
+) -> list[tuple[User, School]]:
+    authorized_school_ids = get_authorized_school_ids(current_user, db)
+    teachers = (
+        db.query(User)
+        .join(UserRole, UserRole.user_id == User.id)
+        .join(Role, Role.id == UserRole.role_id)
+        .filter(
+            User.account_category == "PARA_TEACHER",
+            User.status == "ACTIVE",
+            UserRole.is_active.is_(True),
+            Role.code == "PARA_TEACHER",
+        )
+        .distinct()
+        .order_by(User.full_name)
+        .all()
+    )
+
+    eligible = []
+    for teacher in teachers:
+        try:
+            school_id = ObservationService.teacher_school(db, teacher.id)
+        except NotFoundError:
+            continue
+
+        if authorized_school_ids is not None and school_id not in authorized_school_ids:
+            continue
+
+        school = db.get(School, school_id)
+        if not school or school.status != "ACTIVE":
+            continue
+
+        if inspection and not ObservationService.active_assignment(
+            db, current_user.id, school_id
+        ):
+            continue
+
+        eligible.append((teacher, school))
+
+    return eligible
+
+
 def _can_view_record(record, current_user: User, db: Session) -> bool:
     roles = get_user_role_codes(current_user, db)
 
@@ -275,6 +350,14 @@ def list_school_teachers(current_user: User = Depends(require_permission("school
             school_id=t.school_id,
             status=t.status,
             subjects=[s.subject for s in t.subjects if s.is_active],
+            subject_assignments=[
+                TeacherSubjectAssignmentResponse(
+                    id=s.id,
+                    subject=s.subject,
+                    is_active=s.is_active,
+                )
+                for s in t.subjects
+            ],
         )
         for t in teachers
     ]
@@ -290,7 +373,21 @@ def update_school_teacher_status(teacher_id: UUID, active: bool, current_user: U
     teacher.status = "ACTIVE" if active else "INACTIVE"
     db.commit()
     db.refresh(teacher)
-    return TeacherResponse(id=teacher.id, full_name=teacher.full_name, school_id=teacher.school_id, status=teacher.status, subjects=[s.subject for s in teacher.subjects if s.is_active])
+    return TeacherResponse(
+        id=teacher.id,
+        full_name=teacher.full_name,
+        school_id=teacher.school_id,
+        status=teacher.status,
+        subjects=[s.subject for s in teacher.subjects if s.is_active],
+        subject_assignments=[
+            TeacherSubjectAssignmentResponse(
+                id=s.id,
+                subject=s.subject,
+                is_active=s.is_active,
+            )
+            for s in teacher.subjects
+        ],
+    )
 
 
 @router.post("/school-teachers/{teacher_id}/subjects", status_code=201)
@@ -354,6 +451,8 @@ def create_para_observation(
     committed = False
 
     try:
+        target_school_id = service.teacher_school(db, target_teacher_id)
+        require_school_access(target_school_id, current_user, db)
         operation = service.create_para_observation(
             db,
             observer=current_user,
@@ -416,6 +515,9 @@ def create_school_teacher_observation(
 
     committed = False
     try:
+        school_teacher = db.get(SchoolTeacher, school_teacher_id)
+        if school_teacher:
+            require_school_access(school_teacher.school_id, current_user, db)
         operation = service.create_school_teacher_observation(
             db,
             observer=current_user,
@@ -517,6 +619,62 @@ def list_observations(current_user: User = Depends(require_permission("classroom
     return [_observation_response(r) for r in records if _can_view_record(r, current_user, db)]
 
 
+@router.get(
+    "/observations/eligible-targets",
+    response_model=list[ObservationTargetResponse],
+)
+def list_observation_targets(
+    current_user: User = Depends(
+        require_permission("classroom_observation.create")
+    ),
+    db: Session = Depends(get_db),
+):
+    authorized_school_ids = get_authorized_school_ids(current_user, db)
+    targets = [
+        ObservationTargetResponse(
+            teacher_type="PARA_TEACHER",
+            id=teacher.id,
+            full_name=teacher.full_name,
+            school_id=school.id,
+            school_name=school.school_name,
+        )
+        for teacher, school in _eligible_para_teachers(db, current_user)
+        if teacher.id != current_user.id
+    ]
+
+    school_teacher_query = (
+        db.query(SchoolTeacher)
+        .join(School, School.id == SchoolTeacher.school_id)
+        .filter(
+            SchoolTeacher.status == "ACTIVE",
+            School.status == "ACTIVE",
+        )
+    )
+    if authorized_school_ids is not None:
+        school_teacher_query = school_teacher_query.filter(
+            SchoolTeacher.school_id.in_(authorized_school_ids)
+        )
+
+    for teacher in school_teacher_query.order_by(SchoolTeacher.full_name).all():
+        subjects = [subject.subject for subject in teacher.subjects if subject.is_active]
+        if not subjects:
+            continue
+        school = db.get(School, teacher.school_id)
+        if school:
+            targets.append(
+                ObservationTargetResponse(
+                    teacher_type="SCHOOL_TEACHER",
+                    id=teacher.id,
+                    full_name=teacher.full_name,
+                    school_id=school.id,
+                    school_name=school.school_name,
+                    subjects=subjects,
+                )
+            )
+
+    return targets
+
+
 @router.get("/observations/{record_id}", response_model=RecordResponse)
 def get_observation(record_id: UUID, current_user: User = Depends(require_permission("classroom_observation.view")), db: Session = Depends(get_db)):
     record = db.get(ClassroomObservation, record_id)
@@ -529,6 +687,27 @@ def get_observation(record_id: UUID, current_user: User = Depends(require_permis
 def list_inspections(current_user: User = Depends(require_permission("stem_inspection.view")), db: Session = Depends(get_db)):
     records = db.query(STEMInspection).order_by(STEMInspection.inspected_at.desc()).all()
     return [_inspection_response(r) for r in records if _can_view_record(r, current_user, db)]
+
+
+@router.get(
+    "/inspections/eligible-para-teachers",
+    response_model=list[InspectionTeacherResponse],
+)
+def list_inspection_para_teachers(
+    current_user: User = Depends(require_permission("stem_inspection.create")),
+    db: Session = Depends(get_db),
+):
+    return [
+        InspectionTeacherResponse(
+            id=teacher.id,
+            full_name=teacher.full_name,
+            school_id=school.id,
+            school_name=school.school_name,
+        )
+        for teacher, school in _eligible_para_teachers(
+            db, current_user, inspection=True
+        )
+    ]
 
 
 @router.get("/inspections/{record_id}", response_model=RecordResponse)

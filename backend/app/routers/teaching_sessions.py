@@ -1,5 +1,6 @@
 from datetime import date, time, datetime, timezone
 from uuid import UUID
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import (
@@ -10,7 +11,7 @@ from pydantic import (
     field_validator,
 )
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.database import get_db
 from app.dependencies import (
@@ -23,12 +24,20 @@ from app.models import (
     SessionAttendance,
     SessionEngagement,
     SessionEvidence,
+    SessionPlanItem,
     SessionTLM,
     Student,
     TeachingSession,
     User,
 )
-
+from app.models.session_topic_progress import SessionTopicProgress
+from app.services.session_topic_progress_service import (
+    SessionTopicProgressError,
+    SessionTopicProgressSessionNotFoundError,
+    SessionTopicProgressNotEligibleError,
+    SessionTopicProgressTopicError,
+    session_topic_progress_service,
+)
 
 router = APIRouter(
     prefix="/api/v1/sessions",
@@ -41,6 +50,7 @@ class TeachingSessionResponse(BaseModel):
     id: UUID
     class_division_id: UUID
     para_teacher_id: UUID
+    session_plan_item_id: UUID | None
     session_date: date
     planned_start_time: time | None
     planned_end_time: time | None
@@ -126,6 +136,39 @@ class TeachingSessionFeedback(BaseModel):
         value = value.strip()
 
         return value or None
+
+class TeachingSessionTopicProgress(BaseModel):
+    progress_status: Literal["IN_PROGRESS", "COMPLETED"]
+    progress_notes: str | None = Field(
+        default=None,
+        max_length=2000,
+    )
+
+    @field_validator("progress_notes")
+    @classmethod
+    def validate_progress_notes(
+        cls,
+        value: str | None,
+    ) -> str | None:
+        if value is None:
+            return None
+
+        value = value.strip()
+        return value or None
+
+class SessionTopicProgressResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    teaching_session_id: UUID
+    topic_id: UUID
+    para_teacher_id: UUID
+    progress_status: str
+    progress_notes: str | None
+    recorded_at: datetime
+    data_origin: str
+    created_at: datetime
+    updated_at: datetime
 
 @router.get(
     "",
@@ -314,6 +357,62 @@ def start_teaching_session(
 
     return teaching_session
 
+class SessionTopicProgressDetailResponse(BaseModel):
+    topic_id: UUID | None
+    topic_name: str | None
+    progress_status: str | None
+    progress_notes: str | None
+
+
+@router.get(
+    "/{session_id}/topic-progress",
+    response_model=SessionTopicProgressDetailResponse,
+)
+def get_teaching_session_topic_progress(
+    session_id: UUID,
+    current_user: User = Depends(require_permission("session.view")),
+    db: Session = Depends(get_db),
+):
+    teaching_session = (
+        db.query(TeachingSession)
+        .options(
+            joinedload(TeachingSession.session_plan_item).joinedload(
+                SessionPlanItem.topic,
+            ),
+            joinedload(TeachingSession.topic_progress),
+        )
+        .join(
+            ClassDivision,
+            TeachingSession.class_division_id == ClassDivision.id,
+        )
+        .filter(TeachingSession.id == session_id)
+        .first()
+    )
+
+    if teaching_session is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Teaching session not found.",
+        )
+
+    require_school_access(
+        teaching_session.class_division.school_id,
+        current_user,
+        db,
+    )
+
+    plan_item = teaching_session.session_plan_item
+    topic = plan_item.topic if plan_item is not None else None
+    progress = teaching_session.topic_progress
+
+    return SessionTopicProgressDetailResponse(
+        topic_id=topic.id if topic is not None else None,
+        topic_name=topic.name if topic is not None else None,
+        progress_status=progress.progress_status if progress is not None else None,
+        progress_notes=progress.progress_notes if progress is not None else None,
+    )
+
+
 @router.patch(
     "/{session_id}/feedback",
     response_model=TeachingSessionResponse,
@@ -384,6 +483,92 @@ def submit_teaching_session_feedback(
     db.refresh(teaching_session)
 
     return teaching_session
+
+@router.patch(
+    "/{session_id}/topic-progress",
+    response_model=SessionTopicProgressResponse,
+)
+def submit_teaching_session_topic_progress(
+    session_id: UUID,
+    payload: TeachingSessionTopicProgress,
+    current_user: User = Depends(
+        require_permission("session.update")
+    ),
+    db: Session = Depends(get_db),
+):
+    """
+    Record or update topic progress for an in-progress
+    planned teaching session.
+    """
+
+    teaching_session = (
+        db.query(TeachingSession)
+        .join(
+            ClassDivision,
+            TeachingSession.class_division_id
+            == ClassDivision.id,
+        )
+        .filter(
+            TeachingSession.id == session_id
+        )
+        .first()
+    )
+
+    if teaching_session is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Teaching session not found.",
+        )
+
+    require_school_access(
+        teaching_session.class_division.school_id,
+        current_user,
+        db,
+    )
+
+    try:
+        progress = session_topic_progress_service.record_progress(
+            db,
+            teaching_session_id=session_id,
+            progress_status=payload.progress_status,
+            progress_notes=payload.progress_notes,
+        )
+
+        db.commit()
+        db.refresh(progress)
+
+        return progress
+
+    except SessionTopicProgressSessionNotFoundError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Teaching session not found.",
+        )
+
+    except (
+        SessionTopicProgressNotEligibleError,
+        SessionTopicProgressTopicError,
+    ) as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+        )
+
+    except SessionTopicProgressError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        )
+
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Unable to save topic progress.",
+        )
 
 @router.post(
     "/{session_id}/complete",
@@ -553,6 +738,44 @@ def complete_teaching_session(
                 "Feedback submission timestamp is missing."
             ),
         )
+
+    # Planned sessions must have topic progress recorded
+    # before they can be completed. Ad-hoc sessions are exempt.
+    if teaching_session.session_plan_item_id is not None:
+        plan_item = teaching_session.session_plan_item
+
+        if plan_item is None or plan_item.topic_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    "A topic must be assigned to the planned session "
+                    "before it can be completed."
+                ),
+            )
+
+        topic_progress = (
+            db.query(SessionTopicProgress)
+            .filter(
+                SessionTopicProgress.teaching_session_id
+                == teaching_session.id,
+                SessionTopicProgress.topic_id == plan_item.topic_id,
+                SessionTopicProgress.para_teacher_id
+                == teaching_session.para_teacher_id,
+            )
+            .first()
+        )
+
+        if (
+            topic_progress is None
+            or topic_progress.progress_status != "COMPLETED"
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    "Topic progress must be marked COMPLETED "
+                    "before the teaching session can be completed."
+                ),
+            )
 
     actual_end_time = datetime.now(timezone.utc)
 

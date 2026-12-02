@@ -45,6 +45,16 @@ class SessionPlanItem(Base):
         index=True,
     )
 
+    topic_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey(
+            "topics.id",
+            name="fk_session_plan_item_topic",
+            ondelete="RESTRICT",
+        ),
+        nullable=True,
+        index=True,
+    )
+
     planned_date: Mapped[date] = mapped_column(
         Date,
         nullable=False,
@@ -114,6 +124,11 @@ class SessionPlanItem(Base):
     session_plan_week = relationship(
         "SessionPlanWeek",
         back_populates="items",
+    )
+
+    topic = relationship(
+        "Topic",
+        back_populates="session_plan_items",
     )
 
     content = relationship(

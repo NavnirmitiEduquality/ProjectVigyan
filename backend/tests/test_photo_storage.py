@@ -108,3 +108,21 @@ def test_storage_directory_is_private_filesystem_path(storage):
 
     assert stored_path.is_file()
     assert stored_path.parent == storage.root_directory
+
+
+def test_read_returns_exact_stored_bytes(storage):
+    image_bytes = b"fake-jpeg-data"
+
+    storage_key = storage.save(image_bytes)
+
+    assert storage.read(storage_key) == image_bytes
+
+
+def test_read_missing_photo_raises_file_not_found(storage):
+    with pytest.raises(FileNotFoundError, match="Stored photo not found"):
+        storage.read("does-not-exist.jpg")
+
+
+def test_path_traversal_is_rejected_for_read(storage):
+    with pytest.raises(ValueError, match="Invalid storage key"):
+        storage.read("../../outside.jpg")

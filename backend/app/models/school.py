@@ -33,6 +33,12 @@ class School(Base):
         default="ACTIVE",
     )
 
+    para_teacher_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
+
     data_origin: Mapped[str] = mapped_column(
         String(20),
         nullable=False,

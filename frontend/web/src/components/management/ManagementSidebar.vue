@@ -7,6 +7,9 @@ const props = defineProps<{
   canViewAssessments: boolean
   canCreateAssessments: boolean
   canViewAdministration: boolean
+  canViewReports: boolean
+  canViewObservations: boolean
+  canViewInspections: boolean
   activeSection:
   | 'overview'
   | 'academic-calendar'
@@ -14,8 +17,11 @@ const props = defineProps<{
   | 'students'
   | 'teachers'
   | 'session-planning'
+  | 'teaching-sessions'
   | 'assessments'
   | 'administration'
+  | 'observations-inspections'
+  | 'reports'
 }>()
 
 const emit = defineEmits<{
@@ -29,8 +35,11 @@ const emit = defineEmits<{
     | 'students'
     | 'teachers'
     | 'session-planning'
+    | 'teaching-sessions'
     | 'assessments'
-    | 'administration',
+    | 'administration'
+    | 'observations-inspections'
+    | 'reports',
   ]
 }>()
 </script>
@@ -94,6 +103,13 @@ const emit = defineEmits<{
           <span class="ov-sidebar-label ov-nav-label">Session Planning</span>
           <span class="ov-nav-tooltip" aria-hidden="true">Session Planning</span>
         </a>
+        <a href="#teaching-sessions" @click.prevent="emit('navigate', 'teaching-sessions'); emit('close-drawer')"
+          class="ov-nav-item" :class="{ 'ov-nav-item--active': activeSection === 'teaching-sessions' }"
+          title="Teaching Sessions">
+          <span class="material-symbols-outlined ov-nav-icon" aria-hidden="true">cast_for_education</span>
+          <span class="ov-sidebar-label ov-nav-label">Teaching Sessions</span>
+          <span class="ov-nav-tooltip" aria-hidden="true">Teaching Sessions</span>
+        </a>
         <a href="#schools" @click.prevent="emit('navigate', 'schools'); emit('close-drawer')" class="ov-nav-item"
           :class="{ 'ov-nav-item--active': activeSection === 'schools' }" title="Schools &amp; Classes">
           <span class="material-symbols-outlined ov-nav-icon" aria-hidden="true">domain</span>
@@ -119,20 +135,20 @@ const emit = defineEmits<{
           <span class="ov-sidebar-label ov-nav-label">Assessments</span>
           <span class="ov-nav-tooltip" aria-hidden="true">Assessments</span>
         </a>
-        <a href="#reports" @click="emit('close-drawer')" class="ov-nav-item" title="Reports &amp; Analytics">
+        <a v-if="props.canViewReports" href="#reports"
+          @click.prevent="emit('navigate', 'reports'); emit('close-drawer')" class="ov-nav-item"
+          :class="{ 'ov-nav-item--active': activeSection === 'reports' }" title="Reports &amp; Analytics">
           <span class="material-symbols-outlined ov-nav-icon" aria-hidden="true">monitoring</span>
           <span class="ov-sidebar-label ov-nav-label">Reports &amp; Analytics</span>
           <span class="ov-nav-tooltip" aria-hidden="true">Reports &amp; Analytics</span>
         </a>
-        <a href="#observations" @click="emit('close-drawer')" class="ov-nav-item" title="Observations">
+        <a v-if="props.canViewObservations || props.canViewInspections" href="#observations-inspections"
+          @click.prevent="emit('navigate', 'observations-inspections'); emit('close-drawer')" class="ov-nav-item"
+          :class="{ 'ov-nav-item--active': activeSection === 'observations-inspections' }"
+          title="Observations &amp; Inspections">
           <span class="material-symbols-outlined ov-nav-icon" aria-hidden="true">visibility</span>
-          <span class="ov-sidebar-label ov-nav-label">Observations</span>
-          <span class="ov-nav-tooltip" aria-hidden="true">Observations</span>
-        </a>
-        <a href="#inspections" @click="emit('close-drawer')" class="ov-nav-item" title="STEM Inspections">
-          <span class="material-symbols-outlined ov-nav-icon" aria-hidden="true">biotech</span>
-          <span class="ov-sidebar-label ov-nav-label">STEM Inspections</span>
-          <span class="ov-nav-tooltip" aria-hidden="true">STEM Inspections</span>
+          <span class="ov-sidebar-label ov-nav-label">Observations &amp; Inspections</span>
+          <span class="ov-nav-tooltip" aria-hidden="true">Observations &amp; Inspections</span>
         </a>
         <a v-if="props.canViewAdministration" href="#administration"
           @click.prevent="emit('navigate', 'administration'); emit('close-drawer')" class="ov-nav-item"

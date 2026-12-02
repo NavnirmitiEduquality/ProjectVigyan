@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from calendar import monthrange
+from collections.abc import Callable
 from datetime import date
 from typing import Literal
 from uuid import UUID
@@ -59,6 +60,57 @@ router = APIRouter(
     prefix="/api/v1/reporting",
     tags=["Reporting"],
 )
+
+_EXPORT_PAGE_SIZE = 100
+
+
+def _collect_export_pages(
+    fetch_page: Callable[[int, int], tuple[list[dict], int]],
+) -> list[dict]:
+    rows = []
+    offset = 0
+    expected_total = None
+
+    while expected_total is None or offset < expected_total:
+        page, page_total = fetch_page(offset, _EXPORT_PAGE_SIZE)
+        if page_total < 0:
+            raise HTTPException(
+                status_code=500,
+                detail="The export service returned an invalid row count.",
+            )
+        if expected_total is None:
+            expected_total = page_total
+        elif page_total != expected_total:
+            raise HTTPException(
+                status_code=409,
+                detail="Export data changed while rows were being retrieved. Please retry.",
+            )
+
+        if offset >= expected_total:
+            if page:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Export data changed while rows were being retrieved. Please retry.",
+                )
+            break
+        if (
+            not page
+            or len(page) > _EXPORT_PAGE_SIZE
+            or offset + len(page) > expected_total
+            or (
+                len(page) < _EXPORT_PAGE_SIZE
+                and offset + len(page) < expected_total
+            )
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="Export data changed while rows were being retrieved. Please retry.",
+            )
+
+        rows.extend(page)
+        offset += len(page)
+
+    return rows
 
 
 def _session_export_rows(db: Session, filters: ReportingFilters) -> list[dict]:
@@ -262,7 +314,23 @@ def _reporting_filters(
     class_division_id: UUID | None,
     para_teacher_id: UUID | None,
 ) -> ReportingFilters:
-    validate_date_range(start_date, end_date)
+    try:
+        validate_date_range(start_date, end_date)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        ) from exc
+
+    if (
+        academic_year_id is not None
+        and db.get(AcademicYear, academic_year_id) is None
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Academic year not found.",
+        )
+
     authorized_school_ids = get_authorized_school_ids(current_user, db)
     if school_id is not None:
         require_school_access(school_id, current_user, db)
@@ -602,31 +670,48 @@ def export_report(
     if report_type == "assessment":
         if assessment_id is None:
             raise HTTPException(status_code=422, detail="assessment_id is required.")
-        report = get_assessment_report(
-            db,
-            assessment_id,
-            filters.authorized_school_ids,
-        )
+        try:
+            report = get_assessment_report(
+                db,
+                assessment_id,
+                filters.authorized_school_ids,
+            )
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
         items = report["results"]
     elif report_type == "attendance":
-        items, _ = get_attendance_groups(
-            db,
-            AttendanceFilter(
-                authorized_school_ids=filters.authorized_school_ids,
-                academic_year_id=filters.academic_year_id,
-                start_date=filters.start_date,
-                end_date=filters.end_date,
-                school_id=filters.school_id,
-                class_division_id=filters.class_division_id,
-            ),
-            group_by,
+        attendance_filters = AttendanceFilter(
+            authorized_school_ids=filters.authorized_school_ids,
+            academic_year_id=filters.academic_year_id,
+            start_date=filters.start_date,
+            end_date=filters.end_date,
+            school_id=filters.school_id,
+            class_division_id=filters.class_division_id,
+        )
+        items = _collect_export_pages(
+            lambda offset, limit: get_attendance_groups(
+                db,
+                attendance_filters,
+                group_by,
+                offset=offset,
+                limit=limit,
+            )
         )
     elif report_type == "schools":
         items = get_school_monitoring(db, filters)["items"]
     elif report_type == "classes":
         items = get_class_monitoring(db, filters)["items"]
     elif report_type == "students":
-        items = get_student_monitoring(db, filters)["items"]
+        def fetch_student_page(offset: int, limit: int):
+            result = get_student_monitoring(
+                db,
+                filters,
+                offset=offset,
+                limit=limit,
+            )
+            return result["items"], result["total_students"]
+
+        items = _collect_export_pages(fetch_student_page)
     elif report_type == "para_teachers":
         items = get_para_teacher_monitoring(db, filters)["items"]
     elif report_type == "sessions":

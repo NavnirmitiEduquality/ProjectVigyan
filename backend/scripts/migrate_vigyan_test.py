@@ -1,186 +1,174 @@
+"""Safely migrate only vigyan_test to the Topic Progress revision."""
 
-"""Apply A2 migration to vigyan_test only. Never runs tests or seeds data."""
-
-from pathlib import Path
-import re
+import argparse
+import os
 import subprocess
 import sys
+from pathlib import Path
 
 from dotenv import dotenv_values
 from sqlalchemy import URL, create_engine, text
 
 
-BACKEND = Path(__file__).resolve().parents[1]
-ENV_FILE = BACKEND.parent / ".env.compose"
-DATABASE = "vigyan_test"
-EXPECTED_REVISION = "9b0039300e28"
-TARGET_REVISION = "a2_user_management"
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+PROJECT_ROOT = BACKEND_DIR.parent
+COMPOSE_ENV = PROJECT_ROOT / ".env.compose"
 
-CATEGORY_RULES = [
-    (re.compile(r"^PO[0-9]+$"), "PLATFORM_OWNER"),
-    (re.compile(r"^SA[0-9]+$"), "SYSTEM_ADMIN"),
-    (re.compile(r"^DM[0-9]+$"), "DATA_MANAGER"),
-    (re.compile(r"^MG[0-9]+$"), "MANAGEMENT"),
-    (re.compile(r"^SC[0-9]+$"), "STEM_COORDINATOR"),
-    (re.compile(r"^PT[0-9]+$"), "PARA_TEACHER"),
-    (re.compile(r"^PT-[0-9a-f]{8}$"), "PARA_TEACHER"),
-]
-
-SPECIAL_CATEGORIES = {
-    "AA-M-57876db19e": "SYSTEM_ADMIN",
-    "AA-V-57876db19e": "MANAGEMENT",
-    "PV-QA-PARATEACHER-01": "PARA_TEACHER",
-}
+TEST_DATABASE = "vigyan_test"
+EXPECTED_REVISION = "a2_user_management"
+TARGET_REVISION = "b47cca703022"
 
 
-def category_for(code):
-    if code in SPECIAL_CATEGORIES:
-        return SPECIAL_CATEGORIES[code]
-    for pattern, category in CATEGORY_RULES:
-        if pattern.fullmatch(code):
-            return category
-    return None
+def build_database_url() -> URL:
+    if not COMPOSE_ENV.is_file():
+        raise RuntimeError(".env.compose was not found.")
 
-
-def database_url():
-    values = dotenv_values(ENV_FILE)
+    values = dotenv_values(COMPOSE_ENV)
     username = values.get("POSTGRES_USER")
     password = values.get("POSTGRES_PASSWORD")
-    port = int(values.get("POSTGRES_HOST_PORT") or "5433")
+    port = values.get("POSTGRES_HOST_PORT") or "5433"
 
     if not username or not password:
-        raise RuntimeError("Missing PostgreSQL credentials in .env.compose")
+        raise RuntimeError(
+            "POSTGRES_USER or POSTGRES_PASSWORD is missing."
+        )
 
     return URL.create(
-        "postgresql+psycopg",
+        drivername="postgresql+psycopg",
         username=username,
         password=password,
         host="127.0.0.1",
-        port=port,
-        database=DATABASE,
+        port=int(port),
+        database=TEST_DATABASE,
     )
 
 
-def inspect_database(url):
-    engine = create_engine(url, pool_pre_ping=True)
+def verify_database(database_url: URL) -> str:
+    engine = create_engine(database_url, pool_pre_ping=True)
+
     try:
-        with engine.connect() as conn:
-            name = conn.execute(
+        with engine.connect() as connection:
+            database_name = connection.execute(
                 text("SELECT current_database()")
             ).scalar_one()
-            revisions = conn.execute(
+
+            if database_name != TEST_DATABASE:
+                raise RuntimeError(
+                    f"Connected to {database_name}; "
+                    f"expected {TEST_DATABASE}."
+                )
+
+            version_table = connection.execute(
+                text("SELECT to_regclass('public.alembic_version')")
+            ).scalar_one()
+
+            if version_table is None:
+                raise RuntimeError("Alembic version table is missing.")
+
+            revisions = connection.execute(
                 text("SELECT version_num FROM alembic_version")
             ).scalars().all()
 
-            if name != DATABASE:
-                raise RuntimeError(f"Refusing database {name}")
-            if revisions != [EXPECTED_REVISION]:
-                raise RuntimeError(f"Unexpected revision: {revisions}")
+            if len(revisions) != 1:
+                raise RuntimeError(
+                    f"Expected exactly one Alembic revision; "
+                    f"found {revisions}."
+                )
 
-            users = conn.execute(
-                text("SELECT user_code FROM users ORDER BY user_code")
-            ).scalars().all()
+            return revisions[0]
 
-            mapping = {code: category_for(code) for code in users}
-            unresolved = [code for code, cat in mapping.items() if cat is None]
-            if unresolved:
-                raise RuntimeError(f"Unresolved users: {unresolved}")
-
-            counts = {
-                "users": conn.execute(
-                    text("SELECT count(*) FROM users")
-                ).scalar_one(),
-                "user_roles": conn.execute(
-                    text("SELECT count(*) FROM user_roles")
-                ).scalar_one(),
-                "user_assignments": conn.execute(
-                    text("SELECT count(*) FROM user_assignments")
-                ).scalar_one(),
-            }
-
-            return counts, mapping
     finally:
         engine.dispose()
 
 
-def main():
-    if not ENV_FILE.is_file():
-        raise RuntimeError(".env.compose not found")
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="Safely migrate vigyan_test to Topic Progress."
+    )
+    parser.add_argument(
+        "--backup",
+        required=True,
+        help="Path to the verified vigyan_test backup.",
+    )
+    args = parser.parse_args()
 
-    url = database_url()
-    before, mapping = inspect_database(url)
+    try:
+        backup_path = (PROJECT_ROOT / args.backup).resolve()
+        backup_dir = (PROJECT_ROOT / "backups").resolve()
 
-    print(f"Target database: {DATABASE}")
-    print(f"Current revision: {EXPECTED_REVISION}")
-    print(f"Target revision: {TARGET_REVISION}")
-    print(f"Pre-migration counts: {before}")
-    print(f"Mapped users: {len(mapping)}")
+        if backup_dir not in backup_path.parents:
+            raise RuntimeError(
+                "Backup must be located inside the project's backups directory."
+            )
 
-    # The URL is passed explicitly to Alembic; no application .env
-    # or default DATABASE_URL can redirect this migration.
-    import os
-    env = os.environ.copy()
-    env["DATABASE_URL"] = url.render_as_string(hide_password=False)
+        if not backup_path.is_file() or backup_path.stat().st_size == 0:
+            raise RuntimeError("Backup file is missing or empty.")
 
-    subprocess.run(
-        [
+        print(f"Backup confirmed: {backup_path}")
+        print(f"Backup size: {backup_path.stat().st_size:,} bytes")
+
+        database_url = build_database_url()
+        current_revision = verify_database(database_url)
+
+        print(f"Verified database: {TEST_DATABASE}")
+        print(f"Current revision: {current_revision}")
+        print(f"Target revision: {TARGET_REVISION}")
+
+        if current_revision != EXPECTED_REVISION:
+            raise RuntimeError(
+                f"Expected starting revision {EXPECTED_REVISION}; "
+                f"found {current_revision}. Migration refused."
+            )
+
+        environment = os.environ.copy()
+        environment["DATABASE_URL"] = database_url.render_as_string(
+            hide_password=False
+        )
+
+        command = [
             sys.executable,
             "-m",
             "alembic",
             "upgrade",
             TARGET_REVISION,
-        ],
-        cwd=BACKEND,
-        env=env,
-        check=True,
-    )
+        ]
 
-    engine = create_engine(url, pool_pre_ping=True)
-    try:
-        with engine.connect() as conn:
-            revision = conn.execute(
-                text("SELECT version_num FROM alembic_version")
-            ).scalar_one()
-            if revision != TARGET_REVISION:
-                raise RuntimeError(f"Unexpected resulting revision: {revision}")
+        print("\nStarting migration on verified vigyan_test...")
 
-            after = {
-                "users": conn.execute(
-                    text("SELECT count(*) FROM users")
-                ).scalar_one(),
-                "user_roles": conn.execute(
-                    text("SELECT count(*) FROM user_roles")
-                ).scalar_one(),
-                "user_assignments": conn.execute(
-                    text("SELECT count(*) FROM user_assignments")
-                ).scalar_one(),
-            }
+        result = subprocess.run(
+            command,
+            cwd=BACKEND_DIR,
+            env=environment,
+            check=False,
+        )
 
-            if before != after:
-                raise RuntimeError(
-                    f"Existing record counts changed: before={before}, after={after}"
-                )
+        if result.returncode != 0:
+            print(
+                "Alembic migration failed. Inspect the database state "
+                "before attempting any retry.",
+                file=sys.stderr,
+            )
+            return result.returncode
 
-            categories = conn.execute(
-                text("""
-                    SELECT account_category, count(*)
-                    FROM users
-                    GROUP BY account_category
-                    ORDER BY account_category
-                """)
-            ).all()
+        final_revision = verify_database(database_url)
+        print(f"\nFinal revision: {final_revision}")
 
-            print("Verified database:", DATABASE)
-            print("Verified revision:", revision)
-            print("Verified counts:", after)
-            print("Account categories:", categories)
-    finally:
-        engine.dispose()
+        if final_revision != TARGET_REVISION:
+            raise RuntimeError(
+                "Migration command completed, but the final revision "
+                "does not match the target."
+            )
+
+        print("Topic Progress migration completed successfully.")
+        return 0
+
+    except Exception as error:
+        print(
+            f"Migration stopped: {error}",
+            file=sys.stderr,
+        )
+        return 1
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except Exception as exc:
-        print(f"MIGRATION STOPPED: {exc}", file=sys.stderr)
-        raise SystemExit(1)
+    raise SystemExit(main())

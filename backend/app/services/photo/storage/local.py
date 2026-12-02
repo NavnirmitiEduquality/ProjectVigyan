@@ -39,6 +39,14 @@ class LocalPrivatePhotoStorage(PhotoStorage):
         path = self._resolve_safe_path(storage_key)
         return path.is_file()
 
+    def read(self, storage_key: str) -> bytes:
+        path = self._resolve_safe_path(storage_key)
+
+        if not path.is_file():
+            raise FileNotFoundError("Stored photo not found.")
+
+        return path.read_bytes()
+
     def _resolve_safe_path(self, storage_key: str) -> Path:
         if not storage_key:
             raise ValueError("Storage key cannot be empty.")

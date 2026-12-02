@@ -75,14 +75,20 @@ def make_api_user(db, *, with_permissions=True):
             "role.view",
             "role.update",
         ):
-            permission = Permission(
-                name=code,
-                code=code,
-                module="users",
-                description="A2 API test permission",
+            permission = (
+                db.query(Permission)
+                .filter(Permission.code == code)
+                .first()
             )
-            db.add(permission)
-            db.flush()
+            if permission is None:
+                permission = Permission(
+                    name=code,
+                    code=code,
+                    module="users",
+                    description="A2 API test permission",
+                )
+                db.add(permission)
+                db.flush()
 
             db.add(
                 RolePermission(

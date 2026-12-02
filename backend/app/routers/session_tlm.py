@@ -13,6 +13,7 @@ from fastapi import (
     Form,
     HTTPException,
     UploadFile,
+    Response,
     status,
 )
 from pydantic import BaseModel, ConfigDict
@@ -24,8 +25,11 @@ from app.dependencies import (
     require_permission,
     require_school_access,
 )
-from app.models import SessionTLM, TeachingSession, User
-from app.services.photo.processing import PhotoProcessingService
+from app.models import SessionTLM, TeachingSession, TLM, User, Photo
+from app.services.photo.processing import (
+    MAX_FILE_SIZE_BYTES,
+    PhotoProcessingService,
+)
 from app.services.photo.service import PhotoService
 from app.services.photo.storage.local import LocalPrivatePhotoStorage
 from app.services.session_tlm.service import (
@@ -48,6 +52,42 @@ router = APIRouter(
     prefix="/api/v1/sessions",
     tags=["Session TLM"],
 )
+
+tlm_router = APIRouter(
+    prefix="/api/v1/tlms",
+    tags=["TLM Catalogue"],
+)
+
+
+class TLMCatalogueItem(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    name: str
+    description: str | None
+
+
+@tlm_router.get(
+    "",
+    response_model=list[TLMCatalogueItem],
+)
+def list_tlm_catalogue(
+    current_user: User = Depends(
+        require_permission("tlm.view"),
+    ),
+    db: Session = Depends(get_db),
+) -> list[TLMCatalogueItem]:
+    """Return active production TLM master records for selection."""
+
+    return (
+        db.query(TLM)
+        .filter(
+            TLM.is_active.is_(True),
+            TLM.data_origin == "PRODUCTION",
+        )
+        .order_by(TLM.name.asc())
+        .all()
+    )
 
 
 class SessionTLMResponse(BaseModel):
@@ -254,12 +294,18 @@ def _build_photo_input(
         )
 
     try:
-        image_bytes = photo.file.read()
-    except Exception as exc:
+        image_bytes = photo.file.read(MAX_FILE_SIZE_BYTES + 1)
+    except OSError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Unable to read the uploaded photo.",
         ) from exc
+
+    if len(image_bytes) > MAX_FILE_SIZE_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail="Photo upload exceeds the 1 MiB limit.",
+        )
 
     return PhotoInput(
         image_bytes=image_bytes,
@@ -415,6 +461,73 @@ def get_session_tlm(
 
     return _serialize_session_tlm(session_tlm)
 
+# ------------------------------------------------------------------
+# GET TLM PHOTO
+# ------------------------------------------------------------------
+
+@router.get(
+    "/{session_id}/tlms/{session_tlm_id}/photo",
+    response_class=Response,
+)
+def get_session_tlm_photo(
+    session_id: UUID,
+    session_tlm_id: UUID,
+    current_user: User = Depends(
+        require_permission("session_tlm.view"),
+    ),
+    db: Session = Depends(get_db),
+) -> Response:
+    """
+    Retrieve a TLM activity photo through authenticated access.
+    """
+
+    _, session_tlm = _get_session_tlm(
+        session_id=session_id,
+        session_tlm_id=session_tlm_id,
+        current_user=current_user,
+        db=db,
+    )
+
+    if session_tlm.photo_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Session TLM photo not found.",
+        )
+
+    photo_record = (
+        db.query(Photo)
+        .filter(Photo.id == session_tlm.photo_id)
+        .first()
+    )
+
+    if (
+        photo_record is None
+        or photo_record.photo_category != "TLM_ACTIVITY"
+        or photo_record.content_type != "image/jpeg"
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Session TLM photo not found.",
+        )
+
+    try:
+        image_bytes = _get_photo_service().read_photo(
+            photo_record.storage_key,
+        )
+    except (FileNotFoundError, OSError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Session TLM photo not found.",
+        ) from exc
+
+    return Response(
+        content=image_bytes,
+        media_type="image/jpeg",
+        headers={
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 # ------------------------------------------------------------------
 # CREATE

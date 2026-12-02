@@ -190,3 +190,9 @@ class TeachingSession(Base):
         "SessionPlanItem",
         back_populates="teaching_session",
     )
+
+    topic_progress = relationship(
+        "SessionTopicProgress",
+        back_populates="teaching_session",
+        uselist=False,
+    )

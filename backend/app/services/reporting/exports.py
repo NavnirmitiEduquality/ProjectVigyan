@@ -4,13 +4,52 @@ import csv
 import io
 import json
 from datetime import datetime, timezone
+from unicodedata import category
+from uuid import UUID
 from xml.sax.saxutils import escape
 
 from openpyxl import Workbook
 from reportlab.lib import colors
-from reportlab.lib.pagesizes import A4
-from reportlab.lib.styles import getSampleStyleSheet
+from reportlab.lib.pagesizes import A4, landscape
+from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+
+def _stable_cell_value(value):
+    if isinstance(value, UUID):
+        return str(value)
+    if isinstance(value, (dict, list)):
+        return json.dumps(value, sort_keys=True, ensure_ascii=False, default=str)
+    return value
+
+
+def _is_formula_like(value: str) -> bool:
+    candidate = value
+    while candidate and (
+        candidate[0].isspace()
+        or category(candidate[0]).startswith("C")
+    ):
+        candidate = candidate[1:]
+    return candidate.startswith(("=", "+", "-", "@"))
+
+
+def _csv_cell_value(value):
+    value = _stable_cell_value(value)
+    if isinstance(value, str) and _is_formula_like(value):
+        return f"'{value}"
+    return value
+
+
+def _append_xlsx_row(sheet, values) -> None:
+    sheet.append([_stable_cell_value(value) for value in values])
+    for cell in sheet[sheet.max_row]:
+        if isinstance(cell.value, str) and _is_formula_like(cell.value):
+            cell.data_type = "s"
+
+
+def _display_value(value) -> str:
+    value = _stable_cell_value(value)
+    return str(value)
 
 
 def _metadata_rows(report_metadata: dict) -> list[tuple[str, object]]:
@@ -32,18 +71,16 @@ def csv_bytes(report_type: str, rows: list[dict], metadata: dict) -> bytes:
     for key, value in _metadata_rows(metadata):
         writer.writerow([
             key,
-            json.dumps(value, sort_keys=True, default=str)
-            if isinstance(value, (dict, list))
-            else value,
+            _csv_cell_value(value),
         ])
     writer.writerow([])
     if not rows:
         writer.writerow(["No data"])
         return output.getvalue().encode("utf-8")
     columns = list(rows[0])
-    writer.writerow(columns)
+    writer.writerow([_csv_cell_value(column) for column in columns])
     for row in rows:
-        writer.writerow([row.get(column) for column in columns])
+        writer.writerow([_csv_cell_value(row.get(column)) for column in columns])
     return output.getvalue().encode("utf-8")
 
 
@@ -69,19 +106,14 @@ def xlsx_bytes(report_type: str, rows: list[dict], report_metadata: dict) -> byt
     workbook = Workbook()
     sheet = workbook.active
     sheet.title = report_type[:31]
-    sheet.append(["Project Vigyan"])
+    _append_xlsx_row(sheet, ["Project Vigyan"])
     for key, value in _metadata_rows(report_metadata):
-        sheet.append([
-            key,
-            json.dumps(value, sort_keys=True, default=str)
-            if isinstance(value, (dict, list))
-            else value,
-        ])
+        _append_xlsx_row(sheet, [key, value])
     sheet.append([])
     columns = list(rows[0]) if rows else ["No data"]
-    sheet.append(columns)
+    _append_xlsx_row(sheet, columns)
     for row in rows:
-        sheet.append([row.get(column) for column in columns])
+        _append_xlsx_row(sheet, [row.get(column) for column in columns])
     output = io.BytesIO()
     workbook.save(output)
     return output.getvalue()
@@ -93,7 +125,7 @@ def pdf_bytes(
     report_metadata: dict,
 ) -> bytes:
     output = io.BytesIO()
-    document = SimpleDocTemplate(output, pagesize=A4)
+    document = SimpleDocTemplate(output, pagesize=landscape(A4))
     styles = getSampleStyleSheet()
     story = [
         Paragraph("Project Vigyan", styles["Title"]),
@@ -108,20 +140,44 @@ def pdf_bytes(
             )
         )
     story.append(Spacer(1, 12))
+    cell_style = ParagraphStyle(
+        "ReportCell",
+        parent=styles["BodyText"],
+        fontSize=6,
+        leading=7,
+    )
+    header_style = ParagraphStyle(
+        "ReportHeader",
+        parent=cell_style,
+        fontName="Helvetica-Bold",
+    )
     if rows:
         columns = list(rows[0])
-        table_rows = [columns] + [
-            [str(row.get(column, "")) for column in columns]
+        table_rows = [[
+            Paragraph(escape(str(column)), header_style)
+            for column in columns
+        ]] + [
+            [
+                Paragraph(escape(_display_value(row.get(column, ""))), cell_style)
+                for column in columns
+            ]
             for row in rows
         ]
+        column_widths = [document.width / len(columns)] * len(columns)
     else:
-        table_rows = [["No data"]]
-    table = Table(table_rows, repeatRows=1)
+        table_rows = [[Paragraph("No data", cell_style)]]
+        column_widths = [document.width]
+    table = Table(
+        table_rows,
+        colWidths=column_widths,
+        repeatRows=1,
+        splitInRow=1,
+    )
     table.setStyle(
         TableStyle([
             ("BACKGROUND", (0, 0), (-1, 0), colors.lightgrey),
             ("GRID", (0, 0), (-1, -1), 0.25, colors.grey),
-            ("FONTSIZE", (0, 0), (-1, -1), 7),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
         ])
     )
     story.append(table)

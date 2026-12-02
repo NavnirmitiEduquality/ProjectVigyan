@@ -45,6 +45,8 @@ import { isDarkTheme, type ThemeMode } from '../../services/theme'
 import ManagementSidebar from './ManagementSidebar.vue'
 import ManagementHeader from './ManagementHeader.vue'
 import SessionPlanning from './session-planning/SessionPlanning.vue'
+import TeachingSessions from './teaching-sessions/TeachingSessions.vue'
+import ObservationsInspectionsDashboard from './observations/ObservationsInspectionsDashboard.vue'
 import UsersDirectory from './administration/UsersDirectory.vue'
 import AssessmentDirectory from './assessments/AssessmentDirectory.vue'
 import AssessmentCreate from './assessments/AssessmentCreate.vue'
@@ -68,6 +70,7 @@ import AttendanceAnalysisChart from './AttendanceAnalysisChart.vue'
 import EngagementDistributionChart from './EngagementDistributionChart.vue'
 import SchoolClassPerformanceChart from './SchoolClassPerformanceChart.vue'
 import AssessmentProgressSummary from './AssessmentProgressSummary.vue'
+import ReportsView from './reports/ReportsView.vue'
 import SchoolsView from './schools/SchoolsView.vue'
 import AcademicCalendar from './academic-calendar/AcademicCalendar.vue'
 import StudentsDirectory from './students/StudentsDirectory.vue'
@@ -84,8 +87,11 @@ type ManagementSection =
   | 'students'
   | 'teachers'
   | 'session-planning'
+  | 'teaching-sessions'
   | 'assessments'
   | 'administration'
+  | 'observations-inspections'
+  | 'reports'
 
 // ─── Props ───────────────────────────────────────────────────────────────────
 const props = defineProps<{
@@ -99,23 +105,26 @@ const emit = defineEmits<{
 }>()
 const route = useRoute()
 const router = useRouter()
-const activeSection = computed<ManagementSection>(() =>
-  route.meta.section === 'assessments'
-    ? 'assessments'
-    : route.meta.section === 'schools'
-      ? 'schools'
-      : route.meta.section === 'students'
-        ? 'students'
-        : route.meta.section === 'teachers'
-          ? 'teachers'
-          : route.meta.section === 'session-planning'
-            ? 'session-planning'
-            : route.meta.section === 'academic-calendar'
-              ? 'academic-calendar'
-              : route.meta.section === 'administration'
-                ? 'administration'
-                : 'overview',
-)
+const activeSection = computed<ManagementSection>(() => {
+  const section = route.meta.section
+  const validSections: ManagementSection[] = [
+    'overview',
+    'academic-calendar',
+    'schools',
+    'students',
+    'teachers',
+    'session-planning',
+    'teaching-sessions',
+    'assessments',
+    'administration',
+    'observations-inspections',
+    'reports',
+  ]
+
+  return validSections.includes(section as ManagementSection)
+    ? (section as ManagementSection)
+    : 'overview'
+})
 
 // ─── Theme ────────────────────────────────────────────────────────────────────
 const themeMode = computed(() => props.initialTheme)
@@ -609,6 +618,19 @@ const canViewCalendar = computed(
 const canViewReports = computed(
   () => props.currentUser?.permissions.includes('report.view') ?? false,
 )
+const canExportReports = computed(
+  () => props.currentUser?.permissions.includes('report.export') ?? false,
+)
+
+watch(
+  [activeSection, canViewReports],
+  ([section, hasPermission]) => {
+    if (section === 'reports' && !hasPermission) {
+      void router.replace({ name: 'overview' })
+    }
+  },
+  { immediate: true, flush: 'sync' },
+)
 
 const canViewAdministration = computed(
   () =>
@@ -982,6 +1004,9 @@ onUnmounted(() => {
       :active-section="activeSection"
       :can-view-assessments="props.currentUser?.permissions.includes('assessment.view') ?? false"
       :can-view-administration="canViewAdministration"
+      :can-view-reports="props.currentUser?.permissions.includes('report.view') ?? false"
+      :can-view-observations="props.currentUser?.permissions.includes('classroom_observation.view') ?? false"
+      :can-view-inspections="props.currentUser?.permissions.includes('stem_inspection.view') ?? false"
       :can-create-assessments="props.currentUser?.permissions.includes('assessment.create') ?? false"
       @toggle-collapse="toggleSidebarCollapse" @close-drawer="closeMobileDrawer" @navigate="navigate" />
 
@@ -990,12 +1015,21 @@ onUnmounted(() => {
     <!-- ═══════════════════════════════════════════════════════════════════════ -->
     <div class="ov-main" :class="mainMargin" id="ov-main-canvas">
 
-      <ManagementHeader :is-rail-collapsed="isRailCollapsed"
-        :title="activeSection === 'assessments' ? 'Assessment Directory' : activeSection === 'schools' ? 'Schools & Classes' : activeSection === 'students' ? 'Students Directory' : activeSection === 'administration' ? 'Administration' : activeSection === 'teachers' ? 'Teachers Directory' : activeSection === 'session-planning' ? 'Session Planning' : 'Management Overview' "
-        :selected-year="selectedYear" :academic-years="academicYears"
-        :is-loading-academic-years="isLoadingAcademicYears" :academic-year-error="academicYearError"
-        :can-manage-calendar="canManageCalendar" :theme-mode="themeMode" :display-name="displayName"
-        :user-initials="userInitials" :unread-planning-notification-count="unreadPlanningNotificationCount"
+      <ManagementHeader :is-rail-collapsed="isRailCollapsed" :title="activeSection === 'assessments' ? 'Assessment Directory'
+          : activeSection === 'schools' ? 'Schools & Classes'
+            : activeSection === 'students' ? 'Students Directory'
+              : activeSection === 'administration' ? 'Administration'
+                : activeSection === 'teachers' ? 'Teachers Directory'
+                  : activeSection === 'session-planning' ? 'Session Planning'
+                  : activeSection === 'teaching-sessions' ? 'Teaching Sessions'
+                    : activeSection === 'observations-inspections' ? 'Observations & Inspections'
+                      : activeSection === 'reports' ? 'Reports & Analytics'
+                        : activeSection === 'academic-calendar' ? 'Academic Calendar'
+                          : 'Management Overview'
+        " :selected-year="selectedYear" :academic-years="academicYears" :is-loading-academic-years="isLoadingAcademicYears"
+        :academic-year-error="academicYearError" :can-manage-calendar="canManageCalendar" :theme-mode="themeMode"
+        :display-name="displayName" :user-initials="userInitials"
+        :unread-planning-notification-count="unreadPlanningNotificationCount"
         :can-view-planning-notifications="canViewPlanningNotifications" :planning-notifications="planningNotifications"
         :is-loading-planning-notifications="isLoadingPlanningNotifications"
         :planning-notifications-error="planningNotificationsError" @open-mobile-drawer="openMobileDrawer"
@@ -1060,10 +1094,47 @@ onUnmounted(() => {
         <AcademicCalendar v-else-if="activeSection === 'academic-calendar'" :current-user="props.currentUser"
           :academic-year="activeAcademicYear" :para-teachers="availableParaTeachers" />
         <SessionPlanning v-else-if="activeSection === 'session-planning'" :current-user="props.currentUser" />
+        <TeachingSessions v-else-if="activeSection === 'teaching-sessions'" :current-user="props.currentUser" />
         <SchoolsView v-else-if="activeSection === 'schools'" :current-user="props.currentUser" />
         <StudentsDirectory v-else-if="activeSection === 'students'" :current-user="props.currentUser" />
         <TeachersDirectory v-else-if="activeSection === 'teachers'" :current-user="props.currentUser" />
         <UsersDirectory v-else-if="activeSection === 'administration'" :current-user="props.currentUser" />
+        <ObservationsInspectionsDashboard v-else-if="activeSection === 'observations-inspections'"
+          :current-user="props.currentUser" :observations="observations" :inspections="inspections"
+          :can-view-observations="canViewObservations" :can-view-inspections="canViewInspections"
+          :is-loading="isLoadingOperations" :observations-error="observationsError"
+          :inspections-error="inspectionsError" @refresh="loadOperationalSummaries" />
+        <ReportsView
+          v-else-if="activeSection === 'reports' && canViewReports"
+          :can-export="canExportReports"
+          :academic-year="selectedAcademicYear"
+          :academic-years="academicYears"
+          :filters="activeReportingFilters"
+          :schools="schools"
+          :class-divisions="availableClassDivisions"
+          :para-teachers="availableParaTeachers"
+          :is-loading-filters="isLoadingFilters"
+          :is-loading-academic-years="isLoadingAcademicYears"
+          :filter-options-error="filterOptionsError"
+          :date-range-error="dateRangeError"
+          :para-teacher-options-error="paraTeacherOptionsError"
+          :is-loading="isLoadingReports"
+          :delivery-report="deliveryReport"
+          :attendance-report="attendanceReport"
+          :engagement-report="engagementReport"
+          :delivery-trend="deliveryTrend"
+          :tlm-report="tlmReport"
+          :reporting-errors="reportingErrors"
+          :class-monitoring-items="classMonitoringItems"
+          :class-monitoring-error="classMonitoringError"
+          :evidence-coverage-stats="evidenceCoverageStats"
+          @update:start-date="filterStartDate = $event"
+          @update:end-date="filterEndDate = $event"
+          @update:school-id="selectedSchoolId = $event"
+          @update:class-division-id="selectedClassDivisionId = $event"
+          @update:para-teacher-id="selectedParaTeacherId = $event"
+          @clear-filters="clearOverviewFilters"
+        />
         <template v-else>
           <section v-if="isCreateAcademicYearOpen" class="ov-create-year-panel" aria-labelledby="ov-create-year-title">
             <div class="ov-create-year-heading">

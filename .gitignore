@@ -70,3 +70,9 @@ docs/
 # Temporary backups and encoded assets
 *.bak
 *.b64
+
+# Local HTTPS development certificates (never commit private keys)
+/frontend/certs/
+
+# Local database backups can contain sensitive data
+/backups/

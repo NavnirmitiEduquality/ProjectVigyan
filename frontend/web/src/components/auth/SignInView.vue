@@ -12,6 +12,7 @@ type Credentials = {
 
 const isSubmitting = ref(false)
 const alertState = ref<AuthAlertState | null>(null)
+const alertMessage = ref('')
 const statusMessage = ref('')
 const lastCredentials = ref<Credentials | null>(null)
 
@@ -26,6 +27,7 @@ const emit = defineEmits<{
 async function submitCredentials(credentials: Credentials) {
   lastCredentials.value = credentials
   alertState.value = null
+  alertMessage.value = ''
   statusMessage.value = ''
   isSubmitting.value = true
 
@@ -39,6 +41,9 @@ async function submitCredentials(credentials: Credentials) {
       alertState.value = 'invalid-credentials'
     } else if (authError.kind === 'inactive') {
       alertState.value = 'inactive'
+    } else if (authError.kind === 'rate-limited') {
+      alertState.value = 'rate-limited'
+      alertMessage.value = authError.message
     } else {
       alertState.value = 'network-error'
     }
@@ -67,7 +72,7 @@ function retryConnection() {
           <p>Sign in to your Project Vigyan workspace.</p>
         </div>
 
-        <AuthAlert v-if="alertState" :state="alertState" @retry="retryConnection" />
+        <AuthAlert v-if="alertState" :state="alertState" :message="alertMessage" @retry="retryConnection" />
 
         <p v-if="statusMessage" class="success-message" role="status" aria-live="polite">{{ statusMessage }}</p>
 

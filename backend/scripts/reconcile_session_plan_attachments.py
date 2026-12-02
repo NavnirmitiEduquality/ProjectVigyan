@@ -1,4 +1,3 @@
-
 """Generate a read-only Session Plan attachment storage report."""
 
 import sys

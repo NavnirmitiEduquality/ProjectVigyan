@@ -21,6 +21,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    field_validator,
     model_validator,
 )
 from sqlalchemy.exc import IntegrityError
@@ -44,6 +45,7 @@ from app.models import (
     TeachingSession,
     User,
     SessionPlanAttachment,
+    Topic,
 )
 from app.services.session_plan.service import (
     DuplicatePlanningItemError,
@@ -58,6 +60,7 @@ from app.services.session_plan.service import (
     SessionPlanItemLockedError,
     SessionPlanItemNotFoundError,
     SessionPlanService,
+    SessionPlanTopicError,
     SessionPlanWeekNotFoundError,
 )
 from app.services.session_plan.attachment_storage import (
@@ -96,6 +99,7 @@ class SessionPlanItemResponse(BaseModel):
     id: UUID
     session_plan_week_id: UUID
     class_division_id: UUID
+    topic_id: UUID | None
     planned_date: date
     planned_start_time: time | None
     planned_end_time: time | None
@@ -103,6 +107,16 @@ class SessionPlanItemResponse(BaseModel):
     data_origin: str
     created_at: datetime
     updated_at: datetime
+
+
+class TopicResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    class_division_id: UUID
+    name: str
+    description: str | None
+    is_active: bool
 
 
 class SessionPlanContentResponse(BaseModel):
@@ -166,6 +180,7 @@ class SessionPlanWeekCreate(BaseModel):
 class SessionPlanItemCreate(BaseModel):
     session_plan_week_id: UUID
     class_division_id: UUID
+    topic_id: UUID | None = None
     planned_date: date
     sequence_no: int = Field(gt=0)
     planned_start_time: time | None = None
@@ -201,8 +216,23 @@ class SessionPlanItemCreate(BaseModel):
         return self
 
 
+class TopicCreate(BaseModel):
+    class_division_id: UUID
+    name: str = Field(min_length=1, max_length=150)
+    description: str | None = None
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Topic name is required.")
+        return value
+
+
 class SessionPlanItemUpdate(BaseModel):
     class_division_id: UUID | None = None
+    topic_id: UUID | None = None
     planned_date: date | None = None
     sequence_no: int | None = Field(
         default=None,
@@ -344,6 +374,7 @@ def _raise_service_http_error(
         (
             InvalidPlanningWeekError,
             InvalidPlanningDateError,
+            SessionPlanTopicError
         ),
     ):
         raise HTTPException(
@@ -605,6 +636,78 @@ def _commit_or_conflict(
 # ----------------------------------------------------------------------
 
 
+@router.get("/topics", response_model=list[TopicResponse])
+def list_topics(
+    class_division_id: UUID,
+    current_user: User = Depends(require_permission("session_plan.view")),
+    db: Session = Depends(get_db),
+):
+    class_division = db.get(ClassDivision, class_division_id)
+    if class_division is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Class division not found.",
+        )
+
+    require_school_access(class_division.school_id, current_user, db)
+
+    return (
+        db.query(Topic)
+        .filter(
+            Topic.class_division_id == class_division_id,
+            Topic.is_active.is_(True),
+            Topic.data_origin == class_division.data_origin,
+        )
+        .order_by(Topic.name)
+        .all()
+    )
+
+
+@router.post(
+    "/topics",
+    response_model=TopicResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_topic(
+    payload: TopicCreate,
+    current_user: User = Depends(require_permission("session_plan.create")),
+    db: Session = Depends(get_db),
+):
+    class_division = db.get(ClassDivision, payload.class_division_id)
+    if class_division is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Class division not found.",
+        )
+    if class_division.status != "ACTIVE":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Topics can only be created for active class divisions.",
+        )
+
+    require_school_access(class_division.school_id, current_user, db)
+    topic = Topic(
+        class_division_id=class_division.id,
+        name=payload.name,
+        description=payload.description,
+        created_by=current_user.id,
+        data_origin=class_division.data_origin,
+    )
+    db.add(topic)
+
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A topic with this name already exists for the class.",
+        ) from exc
+
+    db.refresh(topic)
+    return topic
+
+
 
 @router.get(
     "/weeks/{week_start_date}",
@@ -786,6 +889,7 @@ def create_session_plan_item(
             para_teacher_id=current_user.id,
             session_plan_week_id=payload.session_plan_week_id,
             class_division_id=payload.class_division_id,
+            topic_id=payload.topic_id,
             planned_date=payload.planned_date,
             sequence_no=payload.sequence_no,
             planned_start_time=payload.planned_start_time,
@@ -859,6 +963,8 @@ def update_session_plan_item(
             db,
             para_teacher_id=current_user.id,
             item_id=item.id,
+            topic_id=payload.topic_id,
+            topic_id_provided="topic_id" in payload.model_fields_set,
             class_division_id=payload.class_division_id,
             planned_date=payload.planned_date,
             sequence_no=payload.sequence_no,

@@ -348,3 +348,23 @@ def test_invalid_photo_never_reaches_storage(
 
     finally:
         db.close()
+
+
+def test_read_photo_returns_exact_stored_bytes(
+    photo_service: PhotoService,
+):
+    image_bytes = b"stored-processed-jpeg"
+
+    storage_key = photo_service.storage.save(image_bytes)
+
+    assert photo_service.read_photo(storage_key) == image_bytes
+
+
+def test_read_photo_propagates_missing_file_error(
+    photo_service: PhotoService,
+):
+    with pytest.raises(
+        FileNotFoundError,
+        match="Stored photo not found",
+    ):
+        photo_service.read_photo("does-not-exist.jpg")

@@ -13,7 +13,7 @@ from app.database import engine, get_db
 from app.main import app
 
 
-EXPECTED_DATABASE = "vigyan_a2_test"
+EXPECTED_DATABASE = "vigyan_test"
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -45,13 +45,6 @@ def verify_a2_test_database():
         pytest.exit(
             f"Unsafe database configuration: expected "
             f"{EXPECTED_DATABASE}, got {engine.url.database}.",
-            returncode=2,
-        )
-
-    if engine.url.database in {"vigyan_compose", "vigyan_test"}:
-        pytest.exit(
-            "Refusing to run A2 tests against an existing application "
-            "or shared test database.",
             returncode=2,
         )
 

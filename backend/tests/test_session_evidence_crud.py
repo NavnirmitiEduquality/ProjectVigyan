@@ -17,6 +17,9 @@ from app.models import (
     TeachingSession,
     TLM,
 )
+from app.services.photo.processing import (
+    MAX_FILE_SIZE_BYTES,
+)
 
 load_dotenv()
 
@@ -30,7 +33,7 @@ if not DEMO_PASSWORD:
 
 client = TestClient(app)
 
-PT001_EMAIL = "pt001@demo.vigyan.com"
+PT001_EMAIL = "vigyan.dashboard.qa@example.com"
 PT002_EMAIL = "pt002@demo.vigyan.com"
 DATA_MANAGER_EMAIL = "dm001@demo.vigyan.com"
 
@@ -256,6 +259,13 @@ def get_photo(photo_id):
 # Authentication
 # ------------------------------------------------------------------
 
+def test_get_session_evidence_photo_requires_authentication():
+    response = client.get(
+        f"/api/v1/sessions/{uuid.uuid4()}/evidence/photo",
+    )
+
+    assert response.status_code == 401
+
 
 def test_get_session_evidence_requires_authentication():
     response = client.get(
@@ -406,6 +416,29 @@ def test_create_non_jpeg_is_rejected():
     )
 
 
+def test_create_oversized_session_evidence_is_rejected():
+    session_id = create_in_progress_session()
+
+    response = client.post(
+        f"/api/v1/sessions/{session_id}/evidence",
+        headers=auth_headers(PT001_EMAIL),
+        files={
+            "photo": (
+                "oversized.jpg",
+                b"x" * (MAX_FILE_SIZE_BYTES + 1),
+                "image/jpeg",
+            )
+        },
+        data=photo_form_data(),
+    )
+
+    assert response.status_code == 413
+    assert response.json()["detail"] == (
+        "Photo upload exceeds the 1 MiB limit."
+    )
+    assert get_evidence_count(session_id) == 0
+
+
 @pytest.mark.parametrize(
     "missing_field",
     [
@@ -454,6 +487,100 @@ def test_get_session_evidence():
 
     assert body["id"] == evidence_id
     assert body["teaching_session_id"] == session_id
+
+
+def test_get_session_evidence_photo_returns_jpeg():
+    session_id = create_in_progress_session()
+
+    create_response = create_session_evidence(session_id)
+    assert create_response.status_code == 201
+
+    expected_photo = jpeg_bytes()
+
+    # Replace the stored photo with a known byte sequence through
+    # the existing private storage service.
+    evidence = get_evidence(session_id)
+    photo = get_photo(evidence.photo_id)
+
+    from app.routers.session_evidence import _get_photo_service
+
+    _get_photo_service().storage.save
+    storage = _get_photo_service().storage
+
+    storage_path = storage._resolve_safe_path(
+        photo.storage_key,
+    )
+    storage_path.write_bytes(expected_photo)
+
+    response = client.get(
+        f"/api/v1/sessions/{session_id}/evidence/photo",
+        headers=auth_headers(PT001_EMAIL),
+    )
+
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "image/jpeg"
+    assert response.headers["cache-control"] == "private, no-store"
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.content == expected_photo
+
+
+def test_get_missing_session_evidence_photo_returns_404():
+    session_id = create_in_progress_session()
+
+    response = client.get(
+        f"/api/v1/sessions/{session_id}/evidence/photo",
+        headers=auth_headers(PT001_EMAIL),
+    )
+
+    assert response.status_code == 404
+
+
+def test_get_session_evidence_photo_returns_404_when_file_missing():
+    session_id = create_in_progress_session()
+    create_response = create_session_evidence(session_id)
+    assert create_response.status_code == 201
+
+    evidence = get_evidence(session_id)
+    photo = get_photo(evidence.photo_id)
+
+    from app.routers.session_evidence import _get_photo_service
+
+    storage = _get_photo_service().storage
+    storage_path = storage._resolve_safe_path(photo.storage_key)
+    storage_path.unlink()
+
+    response = client.get(
+        f"/api/v1/sessions/{session_id}/evidence/photo",
+        headers=auth_headers(PT001_EMAIL),
+    )
+
+    assert response.status_code == 404
+
+
+def test_get_session_evidence_photo_rejects_wrong_category():
+    session_id = create_in_progress_session()
+    create_response = create_session_evidence(session_id)
+    assert create_response.status_code == 201
+
+    evidence = get_evidence(session_id)
+
+    db = SessionLocal()
+    try:
+        photo = db.query(Photo).filter(
+            Photo.id == evidence.photo_id
+        ).first()
+
+        photo.photo_category = "TLM_ACTIVITY"
+        db.commit()
+    finally:
+        db.close()
+
+    response = client.get(
+        f"/api/v1/sessions/{session_id}/evidence/photo",
+        headers=auth_headers(PT001_EMAIL),
+    )
+
+    assert response.status_code == 404
 
 
 def test_get_single_session_evidence():

@@ -15,6 +15,8 @@ from app.models.session_evidence import SessionEvidence
 from app.models.session_plan_week import SessionPlanWeek
 from app.models.session_plan_item import SessionPlanItem
 from app.models.session_plan_content import SessionPlanContent
+from app.models.topic import Topic
+from app.models.session_topic_progress import SessionTopicProgress
 from app.models.academic_year import AcademicYear
 from app.models.academic_holiday import AcademicHoliday
 from app.models.session_plan_attachment import SessionPlanAttachment
@@ -59,6 +61,8 @@ __all__ = [
     "SessionPlanWeek",
     "SessionPlanItem",
     "SessionPlanContent",
+    "Topic",
+    "SessionTopicProgress",
     "AcademicYear",
     "AcademicHoliday",
     "Assessment",

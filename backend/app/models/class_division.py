@@ -105,3 +105,8 @@ class ClassDivision(Base):
         "TeachingSession",
         back_populates="class_division",
     )
+
+    topics = relationship(
+        "Topic",
+        back_populates="class_division",
+    )

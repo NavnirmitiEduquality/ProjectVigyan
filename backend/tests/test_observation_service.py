@@ -138,6 +138,7 @@ def test_para_observation_derives_target_school_and_creates_pending_report(tmp_p
         )
         observer = User(
             user_code=f"OBS-{uuid4().hex[:8]}",
+            account_category="STEM_COORDINATOR",
             full_name="Observer",
             email=f"{uuid4().hex}@example.com",
             password_hash="hash",
@@ -146,6 +147,7 @@ def test_para_observation_derives_target_school_and_creates_pending_report(tmp_p
         )
         target = User(
             user_code=f"PT-{uuid4().hex[:8]}",
+            account_category="PARA_TEACHER",
             full_name="Target",
             email=f"{uuid4().hex}@example.com",
             password_hash="hash",
@@ -195,6 +197,7 @@ def test_inspection_rejects_inspector_without_active_school_assignment(tmp_path:
         )
         inspector = User(
             user_code=f"INSP-{uuid4().hex[:8]}",
+            account_category="STEM_COORDINATOR",
             full_name="Inspector",
             email=f"{uuid4().hex}@example.com",
             password_hash="hash",
@@ -203,6 +206,7 @@ def test_inspection_rejects_inspector_without_active_school_assignment(tmp_path:
         )
         target = User(
             user_code=f"PT-{uuid4().hex[:8]}",
+            account_category="PARA_TEACHER",
             full_name="Target Para Teacher",
             email=f"{uuid4().hex}@example.com",
             password_hash="hash",
@@ -263,6 +267,7 @@ def test_inspection_rejects_division_from_another_school(tmp_path: Path):
         )
         inspector = User(
             user_code=f"INSP-{uuid4().hex[:8]}",
+            account_category="STEM_COORDINATOR",
             full_name="Inspector",
             email=f"{uuid4().hex}@example.com",
             password_hash="hash",
@@ -271,6 +276,7 @@ def test_inspection_rejects_division_from_another_school(tmp_path: Path):
         )
         target = User(
             user_code=f"PT-{uuid4().hex[:8]}",
+            account_category="PARA_TEACHER",
             full_name="Target Para Teacher",
             email=f"{uuid4().hex}@example.com",
             password_hash="hash",
@@ -407,6 +413,9 @@ def test_para_observation_commit_failure_cleans_up_photo(monkeypatch):
     app.dependency_overrides[get_db] = override_db
     app.dependency_overrides[get_current_user] = lambda: user
     monkeypatch.setattr(observations_router, "_service", lambda: service)
+    monkeypatch.setattr(
+        observations_router, "require_school_access", lambda *_args: None
+    )
 
     try:
         with TestClient(app, raise_server_exceptions=False) as client:
@@ -789,6 +798,9 @@ def test_para_observation_refresh_failure_preserves_committed_photo(monkeypatch)
     app.dependency_overrides[get_db] = override_db
     app.dependency_overrides[get_current_user] = lambda: user
     monkeypatch.setattr(observations_router, "_service", lambda: service)
+    monkeypatch.setattr(
+        observations_router, "require_school_access", lambda *_args: None
+    )
 
     try:
         with TestClient(app, raise_server_exceptions=False) as client:

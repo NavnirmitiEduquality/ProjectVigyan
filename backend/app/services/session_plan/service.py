@@ -11,6 +11,7 @@ from app.models.session_plan_content import SessionPlanContent
 from app.models.session_plan_item import SessionPlanItem
 from app.models.session_plan_week import SessionPlanWeek
 from app.models.teaching_session import TeachingSession
+from app.models.topic import Topic
 from app.models.user import User, UserAssignment
 
 
@@ -36,6 +37,10 @@ class SessionPlanContentNotFoundError(SessionPlanError):
 
 class SessionPlanAccessError(SessionPlanError):
     """Raised when the user cannot access the requested planning scope."""
+
+
+class SessionPlanTopicError(SessionPlanError):
+    """Raised when a topic is invalid for a planning item."""
 
 
 class InvalidPlanningWeekError(SessionPlanError):
@@ -220,6 +225,7 @@ class SessionPlanService:
         para_teacher_id: UUID,
         session_plan_week_id: UUID,
         class_division_id: UUID,
+        topic_id: UUID | None = None,
         planned_date: date,
         sequence_no: int,
         planned_start_time: time | None = None,
@@ -253,6 +259,12 @@ class SessionPlanService:
             planned_date,
         )
 
+        self._ensure_topic_belongs_to_class_division(
+            db,
+            topic_id,
+            class_division_id,
+        )
+
         self._ensure_no_duplicate_class_date(
             db,
             week.id,
@@ -269,6 +281,7 @@ class SessionPlanService:
         item = SessionPlanItem(
             session_plan_week_id=week.id,
             class_division_id=class_division_id,
+            topic_id=topic_id,
             planned_date=planned_date,
             planned_start_time=planned_start_time,
             planned_end_time=planned_end_time,
@@ -291,6 +304,8 @@ class SessionPlanService:
         *,
         para_teacher_id: UUID,
         item_id: UUID,
+        topic_id: UUID | None = None,
+        topic_id_provided: bool = False,
         class_division_id: UUID | None = None,
         planned_date: date | None = None,
         sequence_no: int | None = None,
@@ -350,6 +365,21 @@ class SessionPlanService:
             class_division,
             new_planned_date,
         )
+
+        if topic_id_provided:
+            self._ensure_topic_belongs_to_class_division(
+                db,
+                topic_id,
+                new_class_division_id,
+            )
+            item.topic_id = topic_id
+        elif new_class_division_id != item.class_division_id:
+            if item.topic_id is not None:
+                raise SessionPlanTopicError(
+                    "Changing the class/division requires selecting "
+                    "a topic belonging to the new class/division, "
+                    "or explicitly clearing the existing topic."
+                )
 
         if (
             new_class_division_id != item.class_division_id
@@ -794,6 +824,31 @@ class SessionPlanService:
         raise SessionPlanAccessError(
             "Para-teacher is not authorized for this class/division."
         )
+
+    @staticmethod
+    def _ensure_topic_belongs_to_class_division(
+        db: Session,
+        topic_id: UUID | None,
+        class_division_id: UUID,
+    ) -> None:
+        if topic_id is None:
+            return
+
+        topic = (
+            db.query(Topic)
+            .filter(
+                Topic.id == topic_id,
+                Topic.class_division_id == class_division_id,
+                Topic.is_active.is_(True),
+            )
+            .first()
+        )
+
+        if topic is None:
+            raise SessionPlanTopicError(
+                "Selected topic does not exist, is inactive, "
+                "or does not belong to this class/division."
+            )
 
     # ------------------------------------------------------------------
     # INTERNAL VALIDATION

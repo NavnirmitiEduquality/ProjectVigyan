@@ -41,6 +41,7 @@ def test_list_users_paginates_and_reports_total(db_session):
         page_size=2,
         sort_by="user_code",
         sort_order="asc",
+        data_origin="PRODUCTION",
     )
 
     assert len(result["data"]) == 2

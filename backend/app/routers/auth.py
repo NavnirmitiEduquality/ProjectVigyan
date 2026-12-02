@@ -1,4 +1,9 @@
+from collections import deque
 from datetime import datetime, timedelta, timezone
+from math import ceil
+from threading import Lock
+from time import monotonic
+from typing import Callable
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -27,7 +32,57 @@ router = APIRouter(
 
 
 SESSION_TIMEOUT_MINUTES = 30
+LOGIN_ATTEMPT_LIMIT = 10
+LOGIN_ATTEMPT_WINDOW_SECONDS = 15 * 60
 security = HTTPBearer()
+
+
+class LoginAttemptLimiter:
+    def __init__(
+        self,
+        max_attempts: int = LOGIN_ATTEMPT_LIMIT,
+        window_seconds: int = LOGIN_ATTEMPT_WINDOW_SECONDS,
+        clock: Callable[[], float] = monotonic,
+    ):
+        self.max_attempts = max_attempts
+        self.window_seconds = window_seconds
+        self.clock = clock
+        self._attempts: dict[str, deque[float]] = {}
+        self._lock = Lock()
+        self._next_prune = 0.0
+
+    def check_and_record(self, email: str) -> int | None:
+        key = email.casefold()
+        now = self.clock()
+        with self._lock:
+            if now >= self._next_prune:
+                expired = [
+                    account
+                    for account, timestamps in self._attempts.items()
+                    if not timestamps
+                    or now - timestamps[-1] >= self.window_seconds
+                ]
+                for account in expired:
+                    del self._attempts[account]
+                self._next_prune = now + min(self.window_seconds, 60)
+
+            timestamps = self._attempts.setdefault(key, deque())
+            while timestamps and now - timestamps[0] >= self.window_seconds:
+                timestamps.popleft()
+
+            if len(timestamps) >= self.max_attempts:
+                return max(1, ceil(self.window_seconds - (now - timestamps[0])))
+
+            timestamps.append(now)
+            return None
+
+    def clear(self, email: str) -> None:
+        with self._lock:
+            self._attempts.pop(email.casefold(), None)
+
+
+_login_attempt_limiter = LoginAttemptLimiter()
+
 
 class LoginRequest(BaseModel):
     email: EmailStr
@@ -47,6 +102,14 @@ def login(
     request: LoginRequest,
     db: Session = Depends(get_db),
 ):
+    retry_after = _login_attempt_limiter.check_and_record(request.email)
+    if retry_after is not None:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many login attempts. Try again later.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
     user = (
         db.query(User)
         .filter(User.email == request.email.lower())
@@ -91,6 +154,7 @@ def login(
 
     db.add(auth_session)
     db.commit()
+    _login_attempt_limiter.clear(request.email)
 
     return LoginResponse(
         message="Login successful.",

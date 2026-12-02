@@ -6,12 +6,14 @@ import { listClassDivisions, type ClassDivision } from '../../../services/classD
 import { listParaTeachers, type ParaTeacher } from '../../../services/teachers'
 import ManagementModal from '../schools/ManagementModal.vue'
 import {
+  createTopic,
   createItem,
   createTeachingSession,
   createWeek,
   deleteItem,
   getContent,
   getWeek,
+  listTopics,
   saveContent,
   updateItem,
   validateItem,
@@ -24,6 +26,7 @@ import {
   type SessionPlanAttachment,
   type SessionPlanTeachingSession,
   type SessionPlanWeek,
+  type Topic,
 } from '../../../services/sessionPlans'
 
 const route = useRoute()
@@ -93,6 +96,12 @@ const saving = ref(false)
 const formError = ref('')
 const formDate = ref('')
 const formDivisionId = ref('')
+const formTopicId = ref('')
+const topics = ref<Topic[]>([])
+const topicsLoading = ref(false)
+const topicsError = ref('')
+const topicName = ref('')
+const topicSaving = ref(false)
 const formSequence = ref(1)
 const formStart = ref('')
 const formEnd = ref('')
@@ -110,6 +119,7 @@ const deletingAttachmentId = ref<string | null>(null)
 const readiness = ref(new Map<string, { ready: boolean; message: string }>())
 const linking = ref(false)
 const linkMessage = ref('')
+let topicsRequestId = 0
 
 const weekEnd = computed(() => week.value?.week_end_date ?? addDays(weekStart.value, 6))
 const weekLabel = computed(() => `${formatDate(weekStart.value)} – ${formatDate(weekEnd.value)}`)
@@ -312,9 +322,15 @@ async function openCreate() {
   if (!canCreate.value) return
   const currentWeek = await ensureWeek()
   if (!currentWeek) return
+  topicsRequestId += 1
+  topicsLoading.value = false
   selectedItem.value = null
   formDate.value = weekStart.value
   formDivisionId.value = ''
+  formTopicId.value = ''
+  topics.value = []
+  topicsError.value = ''
+  topicName.value = ''
   formSequence.value = items.value.length + 1
   formStart.value = ''
   formEnd.value = ''
@@ -327,15 +343,74 @@ function openEdit(item: SessionPlanItem) {
   selectedItem.value = item
   formDate.value = item.planned_date
   formDivisionId.value = item.class_division_id
+  formTopicId.value = item.topic_id ?? ''
+  topicName.value = ''
   formSequence.value = item.sequence_no
   formStart.value = item.planned_start_time?.slice(0, 5) ?? ''
   formEnd.value = item.planned_end_time?.slice(0, 5) ?? ''
   formError.value = ''
   modal.value = 'edit'
+  void loadTopicsForDivision(item.class_division_id, item.topic_id)
+}
+
+async function loadTopicsForDivision(
+  classDivisionId: string,
+  selectedTopicId: string | null = null,
+) {
+  const requestId = ++topicsRequestId
+  topics.value = []
+  topicsError.value = ''
+  if (!classDivisionId) {
+    topicsLoading.value = false
+    return
+  }
+
+  topicsLoading.value = true
+  try {
+    const result = await listTopics(classDivisionId)
+    if (requestId !== topicsRequestId) return
+    topics.value = result
+    formTopicId.value = selectedTopicId ?? ''
+  } catch (reason) {
+    if (requestId !== topicsRequestId) return
+    topicsError.value = serviceMessage(reason, 'Unable to load topics for this class.')
+  } finally {
+    if (requestId === topicsRequestId) topicsLoading.value = false
+  }
+}
+
+function handleFormDivisionChange() {
+  formTopicId.value = ''
+  void loadTopicsForDivision(formDivisionId.value)
+}
+
+async function addTopic() {
+  const name = topicName.value.trim()
+  if (!formDivisionId.value || !name || topicSaving.value) return
+
+  topicSaving.value = true
+  topicsError.value = ''
+  try {
+    const topic = await createTopic({
+      class_division_id: formDivisionId.value,
+      name,
+    })
+    topics.value = [...topics.value, topic].sort((a, b) => a.name.localeCompare(b.name))
+    formTopicId.value = topic.id
+    topicName.value = ''
+  } catch (reason) {
+    topicsError.value = serviceMessage(reason, 'Unable to create the topic.')
+  } finally {
+    topicSaving.value = false
+  }
 }
 
 function closeModal() {
-  if (!saving.value && !contentSaving.value) modal.value = null
+  if (!saving.value && !contentSaving.value && !topicSaving.value) {
+    topicsRequestId += 1
+    topicsLoading.value = false
+    modal.value = null
+  }
 }
 
 async function submitItem() {
@@ -368,6 +443,9 @@ async function submitItem() {
     if (selectedItem.value) {
       await updateItem(selectedItem.value.id, {
         class_division_id: formDivisionId.value,
+        ...(formTopicId.value !== (selectedItem.value.topic_id ?? '')
+          ? { topic_id: formTopicId.value || null }
+          : {}),
         planned_date: formDate.value,
         sequence_no: formSequence.value,
         ...(formStart.value && formEnd.value
@@ -378,6 +456,7 @@ async function submitItem() {
       await createItem({
         session_plan_week_id: week.value!.id,
         class_division_id: formDivisionId.value,
+        topic_id: formTopicId.value || null,
         planned_date: formDate.value,
         sequence_no: formSequence.value,
         ...(formStart.value && formEnd.value
@@ -866,11 +945,23 @@ onMounted(async () => {
             <option v-for="day in formDays" :key="day" :value="day">{{ formatDate(day) }}</option>
           </select></label>
         <label>Class/division<select v-model="formDivisionId" :disabled="loadingClasses || !availableDivisions.length"
-            required>
+            required @change="handleFormDivisionChange">
             <option value="">Select class/division</option>
             <option v-for="division in availableDivisions" :key="division.id" :value="division.id">Class {{
               division.class_level }} · {{ division.division }}</option>
           </select></label>
+        <label>Topic<select v-model="formTopicId" :disabled="!formDivisionId || topicsLoading || topicSaving">
+            <option value="">No topic selected</option>
+            <option v-for="topic in topics" :key="topic.id" :value="topic.id">{{ topic.name }}</option>
+          </select></label>
+        <p v-if="topicsLoading" class="planning-muted" role="status">Loading class topics…</p>
+        <p v-else-if="topicsError" class="planning-error" role="alert">{{ topicsError }}</p>
+        <div v-if="canCreate && formDivisionId" class="planning-topic-create">
+          <label>New topic<input v-model="topicName" maxlength="150" :disabled="topicSaving"
+              placeholder="Topic name" /></label>
+          <button type="button" class="planning-secondary" :disabled="!topicName.trim() || topicSaving"
+            @click="addTopic">{{ topicSaving ? 'Adding…' : 'Add topic' }}</button>
+        </div>
         <label>Sequence number<input v-model.number="formSequence" type="number" min="1" required /></label>
         <label>Start time<input v-model="formStart" type="time" /></label>
         <label>End time<input v-model="formEnd" type="time" /></label>

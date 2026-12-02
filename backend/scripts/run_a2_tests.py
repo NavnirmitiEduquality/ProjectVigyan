@@ -1,5 +1,5 @@
 
-"""Safely run A2 tests against the dedicated vigyan_a2_test database."""
+"""Safely run A2 tests against the dedicated vigyan_test database."""
 
 import argparse
 import os
@@ -14,8 +14,8 @@ from sqlalchemy import URL, create_engine, text
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 PROJECT_ROOT = BACKEND_DIR.parent
 COMPOSE_ENV = PROJECT_ROOT / ".env.compose"
-TEST_DATABASE = "vigyan_a2_test"
-REQUIRED_REVISION = "a2_user_management"
+TEST_DATABASE = "vigyan_test"
+REQUIRED_REVISION = "d9a68c2f741b"
 
 
 def build_test_database_url() -> URL:
@@ -90,7 +90,7 @@ def main() -> int:
     parser.add_argument(
         "--upgrade",
         action="store_true",
-        help="Explicitly upgrade only vigyan_a2_test to Alembic head.",
+        help="Explicitly upgrade only vigyan_test to Alembic head.",
     )
     args, pytest_args = parser.parse_known_args()
 

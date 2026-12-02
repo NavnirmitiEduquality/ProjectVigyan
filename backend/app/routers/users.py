@@ -8,8 +8,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.dependencies import require_permission
-from app.models import User, UserRole
+from app.dependencies import get_authorized_school_ids, require_permission, require_school_access
+from app.models import School, User, UserRole
 from app.services.user_management.service import (
     ConflictError,
     ForbiddenError,
@@ -104,6 +104,18 @@ class UserListResponse(BaseModel):
     pagination: PaginationResponse
 
 
+class ParaTeacherSchoolAssignmentInput(BaseModel):
+    school_id: UUID
+
+
+class ParaTeacherSchoolAssignmentResponse(BaseModel):
+    teacher_id: UUID
+    teacher_code: str
+    teacher_name: str
+    school_id: UUID
+    school_name: str
+
+
 def _error(error: UserManagementError) -> HTTPException:
     message = str(error)
 
@@ -122,6 +134,10 @@ def _error(error: UserManagementError) -> HTTPException:
         http_status = status.HTTP_409_CONFLICT
         if "last effective Platform Owner" in message:
             code = "LAST_PLATFORM_OWNER_PROTECTED"
+        elif "already assigned to" in message:
+            code = "SCHOOL_ALREADY_ASSIGNED"
+        elif "Unassign the Para-Teacher" in message:
+            code = "PARA_TEACHER_STILL_ASSIGNED"
         elif "already has this role" in message:
             code = "ROLE_ALREADY_ASSIGNED"
         elif "email" in message.lower():
@@ -196,6 +212,19 @@ def _parse_path_uuid(value: str, field_name: str) -> UUID:
         ) from error
 
 
+def _para_teacher_school_assignment(
+    school: School,
+    teacher: User,
+) -> ParaTeacherSchoolAssignmentResponse:
+    return ParaTeacherSchoolAssignmentResponse(
+        teacher_id=teacher.id,
+        teacher_code=teacher.user_code,
+        teacher_name=teacher.full_name,
+        school_id=school.id,
+        school_name=school.school_name,
+    )
+
+
 @router.get("/roles", response_model=list[RoleResponse])
 def list_roles(
     _: User = Depends(require_permission("role.view")),
@@ -236,6 +265,73 @@ def list_users(
             "pagination": result["pagination"],
         }
     except UserManagementError as error:
+        raise _error(error)
+
+
+@router.get(
+    "/para-teachers/school-assignments",
+    response_model=list[ParaTeacherSchoolAssignmentResponse],
+)
+def list_para_teacher_school_assignments(
+    current_user: User = Depends(require_permission("user.view")),
+    db: Session = Depends(get_db),
+):
+    assignments = UserManagementService(db).list_para_teacher_school_assignments(
+        get_authorized_school_ids(current_user, db)
+    )
+    return [
+        _para_teacher_school_assignment(school, teacher)
+        for school, teacher in assignments
+    ]
+
+
+@router.post(
+    "/para-teachers/{user_id}/school-assignments",
+    response_model=ParaTeacherSchoolAssignmentResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def assign_school_to_para_teacher(
+    user_id: UUID,
+    payload: ParaTeacherSchoolAssignmentInput,
+    actor: User = Depends(require_permission("user.update")),
+    db: Session = Depends(get_db),
+):
+    try:
+        require_school_access(payload.school_id, actor, db)
+        school = UserManagementService(db).assign_school_to_para_teacher(
+            actor=actor,
+            user_id=user_id,
+            school_id=payload.school_id,
+        )
+        teacher = db.get(User, user_id)
+        result = _para_teacher_school_assignment(school, teacher)
+        _commit(db)
+        return result
+    except UserManagementError as error:
+        db.rollback()
+        raise _error(error)
+
+
+@router.delete(
+    "/para-teachers/{user_id}/school-assignments/{school_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def unassign_school_from_para_teacher(
+    user_id: UUID,
+    school_id: UUID,
+    actor: User = Depends(require_permission("user.update")),
+    db: Session = Depends(get_db),
+):
+    try:
+        require_school_access(school_id, actor, db)
+        UserManagementService(db).unassign_school_from_para_teacher(
+            actor=actor,
+            user_id=user_id,
+            school_id=school_id,
+        )
+        _commit(db)
+    except UserManagementError as error:
+        db.rollback()
         raise _error(error)
 
 

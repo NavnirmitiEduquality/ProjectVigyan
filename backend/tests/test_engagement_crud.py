@@ -142,27 +142,78 @@ def create_session(
             db,
             school_id=school_id,
         )
-
-        headers = auth_headers(email)
-
-        response = client.post(
-            "/api/v1/sessions",
-            headers=headers,
-            json={
-                "class_division_id": str(
-                    class_division.id
-                ),
-                "session_date": str(date.today()),
-            },
-        )
-
-        assert response.status_code == 201, response.text
-
-        return response.json()["id"]
+        class_division_id = str(class_division.id)
 
     finally:
         db.close()
 
+    response = client.post(
+        "/api/v1/sessions",
+        headers=auth_headers(email),
+        json={
+            "class_division_id": class_division_id,
+            "session_date": str(date.today()),
+        },
+    )
+
+    assert response.status_code == 201, response.text
+    return response.json()["id"]
+
+
+@pytest.fixture(scope="module", autouse=True)
+def platform_owner_account():
+    from app.models import Role, UserAssignment, UserRole
+    from app.services.auth_service import hash_password
+
+    db = SessionLocal()
+    try:
+        role = db.query(Role).filter(Role.code == "PLATFORM_OWNER").one()
+        user = User(
+            user_code="ENGAGEMENT_OWNER",
+            account_category="PLATFORM_OWNER",
+            full_name="Engagement Test Platform Owner",
+            email=PLATFORM_OWNER_EMAIL,
+            password_hash=hash_password(DEMO_PASSWORD),
+            status="ACTIVE",
+            data_origin="TEST",
+        )
+        db.add(user)
+        db.flush()
+        db.add_all(
+            [
+                UserRole(
+                    user_id=user.id,
+                    role_id=role.id,
+                    is_active=True,
+                ),
+                UserAssignment(
+                    user_id=user.id,
+                    scope_type="PROJECT",
+                    school_id=None,
+                    start_date=date(2020, 1, 1),
+                    is_active=True,
+                ),
+            ]
+        )
+        db.commit()
+        user_id = user.id
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+    yield
+
+    cleanup_db = SessionLocal()
+    try:
+        cleanup_db.query(User).filter(User.id == user_id).delete()
+        cleanup_db.commit()
+    except Exception:
+        cleanup_db.rollback()
+        raise
+    finally:
+        cleanup_db.close()
 
 def start_session(
     session_id: str,
@@ -656,42 +707,51 @@ def test_para_teacher_cannot_record_engagement_for_another_school():
 
 
 def test_management_can_view_engagement_project_wide():
-    """
-    Management has engagement.view but no demo account is currently seeded.
-    """
-    pytest.skip(
-        "Management demo user is not currently seeded."
+    session_id = create_session(PT001_EMAIL)
+
+    response = client.get(
+        f"/api/v1/sessions/{session_id}/engagement",
+        headers=auth_headers(MANAGEMENT_EMAIL),
     )
+
+    assert response.status_code == 200
 
 
 def test_management_cannot_create_engagement():
-    """
-    Management does not have engagement.create, but no demo account
-    is currently seeded.
-    """
-    pytest.skip(
-        "Management demo user is not currently seeded."
+    session_id = create_session(PT001_EMAIL)
+    start_session(session_id)
+
+    response = client.post(
+        f"/api/v1/sessions/{session_id}/engagement",
+        headers=auth_headers(MANAGEMENT_EMAIL),
+        json={"score": 4},
     )
+
+    assert response.status_code == 403
 
 
 def test_stem_coordinator_can_view_engagement_project_wide():
-    """
-    STEM Coordinator has engagement.view but no demo account is
-    currently seeded.
-    """
-    pytest.skip(
-        "STEM Coordinator demo user is not currently seeded."
+    session_id = create_session(PT001_EMAIL)
+
+    response = client.get(
+        f"/api/v1/sessions/{session_id}/engagement",
+        headers=auth_headers(STEM_EMAIL),
     )
+
+    assert response.status_code == 200
 
 
 def test_stem_coordinator_cannot_create_engagement():
-    """
-    STEM Coordinator does not have engagement.create, but no demo
-    account is currently seeded.
-    """
-    pytest.skip(
-        "STEM Coordinator demo user is not currently seeded."
+    session_id = create_session(PT001_EMAIL)
+    start_session(session_id)
+
+    response = client.post(
+        f"/api/v1/sessions/{session_id}/engagement",
+        headers=auth_headers(STEM_EMAIL),
+        json={"score": 4},
     )
+
+    assert response.status_code == 403
 
 
 def test_data_manager_can_view_engagement_project_wide():
@@ -719,27 +779,27 @@ def test_data_manager_can_create_engagement():
 
 
 def test_platform_owner_can_view_engagement():
-    """
-    Platform Owner is created separately with an interactive password.
-    A dedicated test fixture is required before this authorization case
-    can be exercised automatically.
-    """
-    pytest.skip(
-        "Platform Owner uses a separately created credential; "
-        "dedicated test fixture not yet configured."
+    session_id = create_session(PT001_EMAIL)
+
+    response = client.get(
+        f"/api/v1/sessions/{session_id}/engagement",
+        headers=auth_headers(PLATFORM_OWNER_EMAIL),
     )
+
+    assert response.status_code == 200
 
 
 def test_platform_owner_can_create_engagement():
-    """
-    Platform Owner is created separately with an interactive password.
-    A dedicated test fixture is required before this authorization case
-    can be exercised automatically.
-    """
-    pytest.skip(
-        "Platform Owner uses a separately created credential; "
-        "dedicated test fixture not yet configured."
+    session_id = create_session(PT001_EMAIL)
+    start_session(session_id)
+
+    response = client.post(
+        f"/api/v1/sessions/{session_id}/engagement",
+        headers=auth_headers(PLATFORM_OWNER_EMAIL),
+        json={"score": 4},
     )
+
+    assert response.status_code == 200
 
 
 # ------------------------------------------------------------------

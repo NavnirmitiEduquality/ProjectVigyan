@@ -153,6 +153,7 @@ def test_para_teacher_can_create_teaching_session(user_code):
     assert data["status"] == "PLANNED"
     assert data["remarks"] == "Planned teaching session"
     assert data["feedback_submitted"] is False
+    assert data["session_plan_item_id"] is None
     assert data["submitted_at"] is None
     assert data["actual_start_time"] is None
     assert data["actual_end_time"] is None
@@ -455,6 +456,12 @@ def test_para_teacher_can_list_sessions_from_assigned_school():
 
     assert sessions
 
+    assert all(
+        "session_plan_item_id" in session
+        and session["session_plan_item_id"] is None
+        for session in sessions
+    )
+
     authorized_divisions_response = client.get(
         "/api/v1/class-divisions",
         headers=auth_headers(token),
@@ -693,6 +700,8 @@ def test_para_teacher_can_get_session_from_assigned_school():
     assert data["class_division_id"] == class_division["id"]
     assert data["session_date"] == "2026-09-24"
     assert data["status"] == "PLANNED"
+    assert "session_plan_item_id" in data
+    assert data["session_plan_item_id"] is None
 
 
 def test_para_teacher_cannot_get_session_from_another_school():
