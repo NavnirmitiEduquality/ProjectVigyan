@@ -11,6 +11,7 @@ import {
   type ParaTeacherMonitoringItem,
   type ReportingFilters,
   type SchoolMonitoringItem,
+  type StudentMonitoringAssessment,
   type StudentMonitoringItem,
 } from '../../../services/reporting'
 
@@ -354,8 +355,17 @@ function clearStudentSelection(): void {
 function latestAssessment(item: StudentMonitoringItem): string {
   const assessment = item.assessment.latest
   return assessment
-    ? `${assessment.assessment_type} · ${formatPercentage(assessment.percentage)}`
+    ? `${assessment.assessment_type} · ${assessmentScore(assessment)}`
     : '—'
+}
+
+function assessmentScore(
+  assessment: StudentMonitoringAssessment | null | undefined,
+): string {
+  if (!assessment) return '—'
+  return assessment.is_absent
+    ? 'Absent'
+    : formatPercentage(assessment.percentage)
 }
 
 </script>
@@ -571,8 +581,8 @@ function latestAssessment(item: StudentMonitoringItem): string {
                 <td>{{ item.status }}</td>
                 <td>{{ attendancePercentage(item.attendance) }}</td>
                 <td>{{ latestAssessment(item) }}</td>
-                <td>{{ formatPercentage(item.assessment.baseline?.percentage) }}</td>
-                <td>{{ formatPercentage(item.assessment.endline?.percentage) }}</td>
+                <td>{{ assessmentScore(item.assessment.baseline) }}</td>
+                <td>{{ assessmentScore(item.assessment.endline) }}</td>
                 <td>{{ formatChange(item.assessment.percentage_point_change) }}</td>
                 <td>
                   <button type="button" class="monitoring-link" @click="openStudentDetail(item)">
@@ -634,8 +644,8 @@ function latestAssessment(item: StudentMonitoringItem): string {
                 <h5>Assessment results</h5>
                 <dl>
                   <div><dt>Latest</dt><dd>{{ latestAssessment(studentDetail) }}</dd></div>
-                  <div><dt>Baseline</dt><dd>{{ formatPercentage(studentDetail.assessment.baseline?.percentage) }}</dd></div>
-                  <div><dt>Endline</dt><dd>{{ formatPercentage(studentDetail.assessment.endline?.percentage) }}</dd></div>
+                  <div><dt>Baseline</dt><dd>{{ assessmentScore(studentDetail.assessment.baseline) }}</dd></div>
+                  <div><dt>Endline</dt><dd>{{ assessmentScore(studentDetail.assessment.endline) }}</dd></div>
                   <div><dt>Percentage-point change</dt><dd>{{ formatChange(studentDetail.assessment.percentage_point_change) }}</dd></div>
                 </dl>
                 <p v-if="!studentDetail.assessment.latest && !studentDetail.assessment.baseline && !studentDetail.assessment.endline" class="monitoring-note">

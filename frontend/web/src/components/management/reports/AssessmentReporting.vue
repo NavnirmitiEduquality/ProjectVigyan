@@ -304,6 +304,10 @@ function optionLabel(assessment: Assessment): string {
               <dd>{{ formatCount(assessmentReport.valid_submitted_results) }}</dd>
             </div>
             <div>
+              <dt>Absent students</dt>
+              <dd>{{ formatCount(assessmentReport.absent_students) }}</dd>
+            </div>
+            <div>
               <dt>Average marks</dt>
               <dd>{{ formatMarks(assessmentReport.average_marks) }}</dd>
             </div>
@@ -332,6 +336,7 @@ function optionLabel(assessment: Assessment): string {
           <div class="assessment-subsection">
             <h5>Participation</h5>
             <p class="assessment-note">
+              Participation counts scored students; students marked absent are excluded.
               The denominator uses active production students in the assessment's recorded class-division scope.
             </p>
             <p v-if="assessmentReport.eligible_students == null" class="assessment-state">
@@ -404,6 +409,7 @@ function optionLabel(assessment: Assessment): string {
                     <th scope="col">Date</th>
                     <th scope="col">Status</th>
                     <th scope="col">Valid results</th>
+                    <th scope="col">Absent students</th>
                     <th scope="col">Average marks</th>
                     <th scope="col">Average percentage</th>
                     <th scope="col">Maximum marks</th>
@@ -417,6 +423,7 @@ function optionLabel(assessment: Assessment): string {
                     <td>{{ formatDate(midline.assessment_date) }}</td>
                     <td>{{ statusLabel(midline.status) }}</td>
                     <td>{{ formatCount(midline.valid_submitted_results) }}</td>
+                    <td>{{ formatCount(midline.absent_students) }}</td>
                     <td>{{ formatMarks(midline.average_marks) }}</td>
                     <td>{{ formatPercentage(midline.average_percentage) }}</td>
                     <td>{{ formatMarks(midline.maximum_marks) }}</td>

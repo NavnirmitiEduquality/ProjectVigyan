@@ -1,4 +1,4 @@
-"""Safely migrate only vigyan_test to the Topic Progress revision."""
+"""Safely migrate only vigyan_test to the current Alembic revision."""
 
 import argparse
 import os
@@ -15,8 +15,8 @@ PROJECT_ROOT = BACKEND_DIR.parent
 COMPOSE_ENV = PROJECT_ROOT / ".env.compose"
 
 TEST_DATABASE = "vigyan_test"
-EXPECTED_REVISION = "a2_user_management"
-TARGET_REVISION = "b47cca703022"
+EXPECTED_REVISION = "d9a68c2f741b"
+TARGET_REVISION = "b1d5e3a8c902"
 
 
 def build_database_url() -> URL:
@@ -83,7 +83,7 @@ def verify_database(database_url: URL) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Safely migrate vigyan_test to Topic Progress."
+        description="Safely migrate vigyan_test to the current Alembic head."
     )
     parser.add_argument(
         "--backup",
@@ -159,7 +159,7 @@ def main() -> int:
                 "does not match the target."
             )
 
-        print("Topic Progress migration completed successfully.")
+        print("Test database migration completed successfully.")
         return 0
 
     except Exception as error:

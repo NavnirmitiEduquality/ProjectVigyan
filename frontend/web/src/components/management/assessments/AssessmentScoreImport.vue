@@ -86,7 +86,7 @@ function downloadTemplate(): void {
   const content = [
     'student_business_id,class,division,aggregate_marks',
     'STU001,5,A,78',
-    'STU002,5,B,82',
+    'STU002,5,A,AB',
     'STU003,6,A,65',
   ].join('\n')
 
@@ -226,6 +226,8 @@ function continueToValidation(): void {
           <p>
             All four headers must be present exactly as shown. Do not add
             extra columns or duplicate headers. Use UTF-8 encoding.
+            Enter <strong>AB</strong> in aggregate_marks for an absent student.
+            A score of 0 remains a regular score.
           </p>
         </div>
 
@@ -326,7 +328,7 @@ function continueToValidation(): void {
                   /
                   {{ row.source_division || '—' }}
                 </td>
-                <td>{{ row.aggregate_marks ?? '—' }}</td>
+                <td>{{ row.is_absent ? 'Absent' : row.aggregate_marks ?? '—' }}</td>
                 <td>
                   <span
                     class="status-pill"

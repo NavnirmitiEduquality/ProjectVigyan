@@ -1207,7 +1207,11 @@ def get_student_monitoring(
                 ),
                 2,
             )
-            if assessment_row.maximum_marks
+            if (
+                not result_row.is_absent
+                and result_row.aggregate_marks is not None
+                and assessment_row.maximum_marks
+            )
             else None
         )
         return {
@@ -1217,6 +1221,7 @@ def get_student_monitoring(
             "name": assessment_row.name,
             "assessment_date": assessment_row.assessment_date,
             "aggregate_marks": result_row.aggregate_marks,
+            "is_absent": result_row.is_absent,
             "maximum_marks": assessment_row.maximum_marks,
             "percentage": percentage,
         }
@@ -1229,6 +1234,14 @@ def get_student_monitoring(
             "absent_record_count": 0,
             "attendance_percentage": 0.0,
         })
+        baseline_summary = student_assessment_summary(
+            assessment_by_school.get(school.id, {}).get("baseline"),
+            student,
+        )
+        endline_summary = student_assessment_summary(
+            assessment_by_school.get(school.id, {}).get("endline"),
+            student,
+        )
         items.append({
             "student_id": student.id,
             "student_code": student.student_code,
@@ -1245,35 +1258,19 @@ def get_student_monitoring(
                     assessment_by_school.get(school.id, {}).get("latest"),
                     student,
                 ),
-                "baseline": student_assessment_summary(
-                    assessment_by_school.get(school.id, {}).get("baseline"),
-                    student,
-                ),
-                "endline": student_assessment_summary(
-                    assessment_by_school.get(school.id, {}).get("endline"),
-                    student,
-                ),
+                "baseline": baseline_summary,
+                "endline": endline_summary,
                 "percentage_point_change": (
                     round(
-                        student_assessment_summary(
-                            assessment_by_school.get(school.id, {}).get("endline"),
-                            student,
-                        )["percentage"]
-                        - student_assessment_summary(
-                            assessment_by_school.get(school.id, {}).get("baseline"),
-                            student,
-                        )["percentage"],
+                        endline_summary["percentage"]
+                        - baseline_summary["percentage"],
                         2,
                     )
                     if (
-                        student_assessment_summary(
-                            assessment_by_school.get(school.id, {}).get("baseline"),
-                            student,
-                        ) is not None
-                        and student_assessment_summary(
-                            assessment_by_school.get(school.id, {}).get("endline"),
-                            student,
-                        ) is not None
+                        baseline_summary is not None
+                        and endline_summary is not None
+                        and baseline_summary["percentage"] is not None
+                        and endline_summary["percentage"] is not None
                     )
                     else None
                 ),

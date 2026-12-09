@@ -6,6 +6,7 @@ from app.models import (
     AssessmentImport,
     AssessmentImportRow,
     AssessmentResult,
+    Student,
     User,
     AssessmentClassDivision,
 )
@@ -238,6 +239,68 @@ def test_assessment_report_reports_latest_import_data_quality(domain_fixture):
     assert report["participation_percentage"] is None
 
     assert "unmatched_rows" not in report
+
+
+def test_assessment_report_excludes_absent_students_from_scores(
+    domain_fixture,
+):
+    fixture = domain_fixture
+    db = fixture["db"]
+    division = fixture["division_one"]
+    second_student = (
+        db.query(Student)
+        .filter(Student.class_division_id == division.id)
+        .filter(Student.id != fixture["student_one"].id)
+        .order_by(Student.roll_no)
+        .first()
+    )
+    assessment = Assessment(
+        academic_year_id=fixture["year"].id,
+        school_id=fixture["school_one"].id,
+        assessment_type="MIDLINE",
+        sequence_no=1,
+        name="Absence reporting test",
+        maximum_marks=20,
+        status="SUBMITTED",
+        data_origin="PRODUCTION",
+    )
+    db.add(assessment)
+    db.flush()
+    db.add(AssessmentClassDivision(
+        assessment_id=assessment.id,
+        class_division_id=division.id,
+    ))
+    db.add_all(
+        [
+            AssessmentResult(
+                assessment_id=assessment.id,
+                student_id=fixture["student_one"].id,
+                student_business_id=fixture["student_one"].student_code,
+                aggregate_marks=10,
+            ),
+            AssessmentResult(
+                assessment_id=assessment.id,
+                student_id=second_student.id,
+                student_business_id=second_student.student_code,
+                aggregate_marks=None,
+                is_absent=True,
+            ),
+        ]
+    )
+    db.flush()
+
+    report = get_assessment_report(
+        db,
+        assessment.id,
+        [fixture["school_one"].id],
+    )
+
+    assert report["valid_submitted_results"] == 1
+    assert report["absent_students"] == 1
+    assert report["average_marks"] == 10
+    assert report["participation_percentage"] == 50
+    assert report["missing_students"] == 0
+
 
 def test_assessment_endpoint_allows_authorized_school(
     domain_fixture,

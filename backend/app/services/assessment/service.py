@@ -306,7 +306,7 @@ class AssessmentService:
                 raw_row.get("division")
             )
 
-            marks, marks_error = self._parse_marks(
+            marks, is_absent, marks_error = self._parse_marks(
                 raw_row.get("aggregate_marks")
             )
 
@@ -426,6 +426,7 @@ class AssessmentService:
                 source_class=source_class,
                 source_division=source_division,
                 aggregate_marks=marks,
+                is_absent=is_absent,
                 student_id=(
                     student.id if student is not None and is_mapped else None
                 ),
@@ -662,9 +663,15 @@ class AssessmentService:
             )
 
         if (
-            row.aggregate_marks is None
-            or row.aggregate_marks < 0
-            or row.aggregate_marks > assessment.maximum_marks
+            (row.aggregate_marks is None and not row.is_absent)
+            or (
+                row.aggregate_marks is not None
+                and row.aggregate_marks < 0
+            )
+            or (
+                row.aggregate_marks is not None
+                and row.aggregate_marks > assessment.maximum_marks
+            )
         ):
             raise AssessmentValidationError(
                 "Import row has an invalid aggregate_marks value."
@@ -794,9 +801,14 @@ class AssessmentService:
             )
 
         if (
-            row.aggregate_marks is None
-            or row.aggregate_marks < 0
-            or row.aggregate_marks > assessment.maximum_marks
+            (row.aggregate_marks is None and not row.is_absent)
+            or (
+                row.aggregate_marks is not None
+                and (
+                    row.aggregate_marks < 0
+                    or row.aggregate_marks > assessment.maximum_marks
+                )
+            )
         ):
             raise AssessmentValidationError(
                 "Import row has an invalid aggregate_marks value."
@@ -889,7 +901,8 @@ class AssessmentService:
         self,
         *,
         import_row_id: UUID,
-        aggregate_marks: Decimal,
+        aggregate_marks: Decimal | None,
+        is_absent: bool = False,
     ) -> AssessmentImportRow:
         row = self.db.get(
             AssessmentImportRow,
@@ -910,24 +923,33 @@ class AssessmentService:
                 "the results under the current assessment scope."
             )
 
-        try:
-            aggregate_marks = Decimal(str(aggregate_marks))
-        except (InvalidOperation, ValueError, TypeError):
-            raise AssessmentValidationError(
-                "aggregate_marks must be numeric."
-            )
+        if is_absent:
+            row.aggregate_marks = None
+        else:
+            if aggregate_marks is None:
+                raise AssessmentValidationError(
+                    "aggregate_marks is required unless the student is absent."
+                )
+            try:
+                aggregate_marks = Decimal(str(aggregate_marks))
+            except (InvalidOperation, ValueError, TypeError):
+                raise AssessmentValidationError(
+                    "aggregate_marks must be numeric."
+                )
 
-        if aggregate_marks < 0:
-            raise AssessmentValidationError(
-                "aggregate_marks must not be negative."
-            )
+            if aggregate_marks < 0:
+                raise AssessmentValidationError(
+                    "aggregate_marks must not be negative."
+                )
 
-        if aggregate_marks > assessment.maximum_marks:
-            raise AssessmentValidationError(
-                "aggregate_marks cannot exceed maximum_marks."
-            )
+            if aggregate_marks > assessment.maximum_marks:
+                raise AssessmentValidationError(
+                    "aggregate_marks cannot exceed maximum_marks."
+                )
 
-        row.aggregate_marks = aggregate_marks
+            row.aggregate_marks = aggregate_marks
+
+        row.is_absent = is_absent
 
         # Preserve the existing acknowledgement workflow for
         # previously manually mapped rows.
@@ -1178,17 +1200,20 @@ class AssessmentService:
                     "Mapped import rows must have a student."
                 )
 
-            if row.aggregate_marks is None:
+            if row.aggregate_marks is None and not row.is_absent:
                 raise AssessmentValidationError(
-                    "Mapped import rows must have aggregate_marks."
+                    "Mapped import rows must have aggregate_marks unless the student is absent."
                 )
 
-            if row.aggregate_marks < 0:
+            if row.aggregate_marks is not None and row.aggregate_marks < 0:
                 raise AssessmentValidationError(
                     "Mapped import rows cannot have negative aggregate_marks."
                 )
 
-            if row.aggregate_marks > assessment.maximum_marks:
+            if (
+                row.aggregate_marks is not None
+                and row.aggregate_marks > assessment.maximum_marks
+            ):
                 raise AssessmentValidationError(
                     "Mapped import rows cannot exceed maximum_marks."
                 )
@@ -1242,6 +1267,7 @@ class AssessmentService:
                         or mapped_student.student_code
                     ),
                     aggregate_marks=row.aggregate_marks,
+                    is_absent=row.is_absent,
                 )
             )
 
@@ -1348,16 +1374,19 @@ class AssessmentService:
     @staticmethod
     def _parse_marks(
         value,
-    ) -> tuple[Decimal | None, str | None]:
+    ) -> tuple[Decimal | None, bool, str | None]:
         if value is None or str(value).strip() == "":
-            return None, "aggregate_marks is required."
+            return None, False, "aggregate_marks is required."
+
+        if str(value).strip().upper() in {"AB", "ABSENT"}:
+            return None, True, None
 
         try:
             marks = Decimal(str(value))
         except (InvalidOperation, ValueError, TypeError):
-            return None, "aggregate_marks must be numeric."
+            return None, False, "aggregate_marks must be numeric."
 
         if marks < 0:
-            return None, "aggregate_marks cannot be negative."
+            return None, False, "aggregate_marks cannot be negative."
 
-        return marks, None
+        return marks, False, None

@@ -18,18 +18,26 @@ const emit = defineEmits<{
 const results = ref<AssessmentResult[]>([])
 const loading = ref(true)
 const error = ref('')
+const scoredResults = computed(() =>
+  results.value.filter(
+    result => !result.is_absent && result.aggregate_marks !== null,
+  ),
+)
+const absentCount = computed(() =>
+  results.value.filter(result => result.is_absent).length,
+)
 
 const averageMarks = computed(() => {
-  if (!results.value.length) return 0
+  if (!scoredResults.value.length) return null
 
-  return results.value.reduce(
+  return scoredResults.value.reduce(
     (total, result) => total + Number(result.aggregate_marks),
     0,
-  ) / results.value.length
+  ) / scoredResults.value.length
 })
 
 const averagePercentage = computed(() => {
-  if (props.assessment.maximum_marks <= 0) return 0
+  if (props.assessment.maximum_marks <= 0 || averageMarks.value === null) return null
 
   return (averageMarks.value / props.assessment.maximum_marks) * 100
 })
@@ -38,8 +46,8 @@ function formatMarks(value: number): string {
   return Number(value).toFixed(2).replace(/\.?0+$/, '')
 }
 
-function percentage(value: number): string {
-  if (props.assessment.maximum_marks <= 0) return '—'
+function percentage(value: number | null): string {
+  if (value === null || props.assessment.maximum_marks <= 0) return '—'
 
   return `${(
     (Number(value) / props.assessment.maximum_marks) * 100
@@ -115,17 +123,21 @@ onMounted(loadResults)
 
     <section class="summary-grid" aria-label="Results summary">
       <article class="summary-card">
-        <span>Students with results</span>
+        <span>Students recorded</span>
         <strong>{{ results.length }}</strong>
       </article>
       <article class="summary-card">
+        <span>Absent students</span>
+        <strong>{{ absentCount }}</strong>
+      </article>
+      <article class="summary-card">
         <span>Average marks</span>
-        <strong>{{ formatMarks(averageMarks) }}</strong>
+        <strong>{{ averageMarks === null ? '—' : formatMarks(averageMarks) }}</strong>
         <small>Out of {{ formatMarks(assessment.maximum_marks) }}</small>
       </article>
       <article class="summary-card">
         <span>Average percentage</span>
-        <strong>{{ averagePercentage.toFixed(1) }}%</strong>
+        <strong>{{ averagePercentage === null ? '—' : `${averagePercentage.toFixed(1)}%` }}</strong>
       </article>
     </section>
 
@@ -176,7 +188,13 @@ onMounted(loadResults)
             <tr v-for="(result, index) in results" :key="result.id">
               <td>{{ index + 1 }}</td>
               <td class="business-id">{{ result.student_business_id }}</td>
-              <td>{{ formatMarks(result.aggregate_marks) }}</td>
+              <td>
+                {{ result.is_absent
+                  ? 'Absent'
+                  : result.aggregate_marks === null
+                    ? '—'
+                    : formatMarks(result.aggregate_marks) }}
+              </td>
               <td>{{ formatMarks(assessment.maximum_marks) }}</td>
               <td>{{ percentage(result.aggregate_marks) }}</td>
             </tr>
@@ -306,7 +324,7 @@ onMounted(loadResults)
 
 .summary-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 14px;
 }
 

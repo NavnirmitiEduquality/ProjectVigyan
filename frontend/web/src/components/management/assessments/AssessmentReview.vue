@@ -29,7 +29,7 @@ const validRows = computed(() =>
       row.validation_status === 'MAPPED') &&
     row.is_mapped &&
     row.student_id !== null &&
-    row.aggregate_marks !== null,
+    (row.aggregate_marks !== null || row.is_absent),
   ),
 )
 
@@ -40,21 +40,27 @@ const unresolvedRows = computed(() =>
     (row.validation_status === 'MAPPED' && !row.warning_acknowledged) ||
     !row.is_mapped ||
     row.student_id === null ||
-    row.aggregate_marks === null,
+    (row.aggregate_marks === null && !row.is_absent),
+  ),
+)
+
+const scoredRows = computed(() =>
+  validRows.value.filter(
+    row => !row.is_absent && row.aggregate_marks !== null,
   ),
 )
 
 const totalMarks = computed(() =>
-  validRows.value.reduce(
+  scoredRows.value.reduce(
     (total, row) => total + Number(row.aggregate_marks ?? 0),
     0,
   ),
 )
 
 const averageMarks = computed(() =>
-  validRows.value.length > 0
-    ? totalMarks.value / validRows.value.length
-    : 0,
+  scoredRows.value.length > 0
+    ? totalMarks.value / scoredRows.value.length
+    : null,
 )
 
 const isReady = computed(() =>
@@ -64,7 +70,7 @@ const isReady = computed(() =>
 )
 
 const formattedAverage = computed(() =>
-  averageMarks.value.toFixed(2),
+  averageMarks.value === null ? '—' : averageMarks.value.toFixed(2),
 )
 
 function requestConfirmation(): void {
@@ -218,7 +224,7 @@ async function confirmSubmission(): Promise<void> {
             <tr v-for="row in rows" :key="row.id">
               <td>{{ row.row_number }}</td>
               <td>{{ row.student_business_id || '—' }}</td>
-              <td>{{ row.aggregate_marks ?? '—' }}</td>
+              <td>{{ row.is_absent ? 'Absent' : row.aggregate_marks ?? '—' }}</td>
               <td>{{ assessment.maximum_marks }}</td>
               <td>
                 <span :class="row.is_mapped ? 'success-text' : 'error-text'">
@@ -248,7 +254,7 @@ async function confirmSubmission(): Promise<void> {
       </div>
 
       <div class="total-summary">
-        <span>Total aggregate marks across ready results</span>
+        <span>Total aggregate marks across students with scores</span>
         <strong>{{ totalMarks.toFixed(2) }}</strong>
       </div>
     </section>

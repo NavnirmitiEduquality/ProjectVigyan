@@ -79,9 +79,11 @@ def get_assessment_report(db: Session, assessment_id, authorized_school_ids) -> 
         and "Student could not be matched" in row.validation_message
     )
 
-    valid = len(results)
+    scored_results = [result for result in results if not result.is_absent]
+    valid = len(scored_results)
+    absent = len(results) - valid
     average_marks = (
-        sum((result.aggregate_marks for result in results), Decimal("0")) / valid
+        sum((result.aggregate_marks for result in scored_results), Decimal("0")) / valid
         if valid else None
     )
     average_percentage = (
@@ -122,10 +124,15 @@ def get_assessment_report(db: Session, assessment_id, authorized_school_ids) -> 
         eligible_students = len(eligible_student_ids)
         submitted_student_ids = {
             result.student_id
+            for result in scored_results
+            if result.student_id in eligible_student_ids
+        }
+        recorded_student_ids = {
+            result.student_id
             for result in results
             if result.student_id in eligible_student_ids
         }
-        missing_students = len(eligible_student_ids - submitted_student_ids)
+        missing_students = len(eligible_student_ids - recorded_student_ids)
 
         if eligible_students:
             participation_percentage = round(
@@ -145,6 +152,7 @@ def get_assessment_report(db: Session, assessment_id, authorized_school_ids) -> 
         "imported_rows": imported,
         "mapped_rows": mapped,
         "valid_submitted_results": valid,
+        "absent_students": absent,
         "warning_rows": warning_rows,
         "error_rows": error_rows,
         "unresolved_warning_rows": unresolved_warning_rows,
@@ -160,8 +168,12 @@ def get_assessment_report(db: Session, assessment_id, authorized_school_ids) -> 
                 "student_id": result.student_id,
                 "student_business_id": result.student_business_id,
                 "aggregate_marks": result.aggregate_marks,
+                "is_absent": result.is_absent,
                 "maximum_marks": assessment.maximum_marks,
-                "percentage": round(float(result.aggregate_marks / assessment.maximum_marks * 100), 2),
+                "percentage": (
+                    round(float(result.aggregate_marks / assessment.maximum_marks * 100), 2)
+                    if result.aggregate_marks is not None else None
+                ),
             }
             for result in results
         ],
@@ -215,10 +227,11 @@ def get_longitudinal_report(db: Session, assessment_id, authorized_school_ids) -
             .filter(AssessmentResult.assessment_id == assessment.id)
             .all()
         )
-        count = len(results)
+        scored_results = [result for result in results if not result.is_absent]
+        count = len(scored_results)
         average_marks = (
             sum(
-                (result.aggregate_marks for result in results),
+                (result.aggregate_marks for result in scored_results),
                 Decimal("0"),
             ) / count
             if count else None
@@ -236,6 +249,7 @@ def get_longitudinal_report(db: Session, assessment_id, authorized_school_ids) -
             "maximum_marks": assessment.maximum_marks,
             "status": assessment.status,
             "valid_submitted_results": count,
+            "absent_students": len(results) - count,
             "average_marks": (
                 round(float(average_marks), 2)
                 if average_marks is not None else None
@@ -265,13 +279,19 @@ def get_longitudinal_report(db: Session, assessment_id, authorized_school_ids) -
     baseline_results = {
         result.student_id: result
         for result in db.query(AssessmentResult)
-        .filter(AssessmentResult.assessment_id == baseline.id)
+        .filter(
+            AssessmentResult.assessment_id == baseline.id,
+            AssessmentResult.is_absent.is_(False),
+        )
         .all()
     }
     endline_results = {
         result.student_id: result
         for result in db.query(AssessmentResult)
-        .filter(AssessmentResult.assessment_id == endline.id)
+        .filter(
+            AssessmentResult.assessment_id == endline.id,
+            AssessmentResult.is_absent.is_(False),
+        )
         .all()
     }
     matched_ids = sorted(baseline_results.keys() & endline_results.keys(), key=str)

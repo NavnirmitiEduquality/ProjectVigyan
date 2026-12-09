@@ -57,7 +57,7 @@ class ImportRowInput(BaseModel):
     student_business_id: str | None = Field(default=None, max_length=30)
     class_: str = Field(alias="class", min_length=1, max_length=20)
     division: str = Field(min_length=1, max_length=20)
-    aggregate_marks: Decimal | None = None
+    aggregate_marks: Decimal | str | None = None
 
     model_config = ConfigDict(populate_by_name=True)
 
@@ -76,7 +76,8 @@ class RowMappingInput(BaseModel):
 
 
 class RowMarksInput(BaseModel):
-    aggregate_marks: Decimal = Field(ge=0)
+    aggregate_marks: Decimal | None = Field(default=None, ge=0)
+    is_absent: bool = False
 
 
 
@@ -107,6 +108,7 @@ class ImportRowResponse(BaseModel):
     source_class: str | None
     source_division: str | None
     aggregate_marks: Decimal | None
+    is_absent: bool
     student_id: UUID | None
     validation_status: str
     validation_message: str | None
@@ -138,7 +140,8 @@ class AssessmentResultResponse(BaseModel):
     assessment_id: UUID
     student_id: UUID
     student_business_id: str
-    aggregate_marks: Decimal
+    aggregate_marks: Decimal | None
+    is_absent: bool
 
 
 def _raise_domain_error(error: AssessmentDomainError) -> None:
@@ -482,6 +485,7 @@ def update_import_row_marks(
         result = AssessmentService(db).update_row_marks(
             import_row_id=row_id,
             aggregate_marks=payload.aggregate_marks,
+            is_absent=payload.is_absent,
         )
         db.commit()
         db.refresh(result)

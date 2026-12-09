@@ -172,6 +172,7 @@ class AssessmentImportRow(Base):
     source_class: Mapped[str | None] = mapped_column(String(20), nullable=True)
     source_division: Mapped[str | None] = mapped_column(String(20), nullable=True)
     aggregate_marks: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    is_absent: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     student_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("students.id", ondelete="RESTRICT"), nullable=True, index=True
     )
@@ -210,7 +211,8 @@ class AssessmentResult(Base):
         ForeignKey("students.id", ondelete="RESTRICT"), nullable=False, index=True
     )
     student_business_id: Mapped[str] = mapped_column(String(30), nullable=False)
-    aggregate_marks: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    aggregate_marks: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    is_absent: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
@@ -221,4 +223,9 @@ class AssessmentResult(Base):
     __table_args__ = (
         UniqueConstraint("assessment_id", "student_id", name="uq_assessment_result_student"),
         CheckConstraint("aggregate_marks >= 0", name="ck_assessment_result_marks"),
+        CheckConstraint(
+            "(is_absent AND aggregate_marks IS NULL) OR "
+            "(NOT is_absent AND aggregate_marks IS NOT NULL)",
+            name="ck_assessment_result_absence_marks",
+        ),
     )

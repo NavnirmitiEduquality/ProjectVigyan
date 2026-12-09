@@ -348,9 +348,10 @@ export interface TlmReportItem {
 export interface AssessmentReportResult {
   student_id: string
   student_business_id: string
-  aggregate_marks: number
+  aggregate_marks: number | null
+  is_absent: boolean
   maximum_marks: number
-  percentage: number
+  percentage: number | null
 }
 
 export interface AssessmentReport {
@@ -366,6 +367,7 @@ export interface AssessmentReport {
   imported_rows: number
   mapped_rows: number
   valid_submitted_results: number
+  absent_students: number
   warning_rows: number
   error_rows: number
   unresolved_warning_rows: number
@@ -387,6 +389,7 @@ export interface MidlineAssessmentReport {
   maximum_marks: number
   status: string
   valid_submitted_results: number
+  absent_students: number
   average_marks: number | null
   average_percentage: number | null
 }
@@ -1115,9 +1118,10 @@ export interface StudentMonitoringAssessment {
   sequence_no: number
   name: string
   assessment_date: string | null
-  aggregate_marks: number
+  aggregate_marks: number | null
+  is_absent: boolean
   maximum_marks: number
-  percentage: number
+  percentage: number | null
 }
 
 export interface StudentMonitoringItem {

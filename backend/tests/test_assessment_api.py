@@ -1082,6 +1082,85 @@ def test_csv_import_accepts_utf8_and_bom(assessment_api_setup):
     }
 
 
+def test_csv_import_records_absence_separately_from_zero(
+    assessment_api_setup,
+):
+    context = assessment_api_setup
+    token = login(context["manager"])
+    created = create_assessment(context, token)
+    assert created.status_code == 201, created.text
+    assessment_id = created.json()["id"]
+
+    csv_content = (
+        "student_business_id,class,division,aggregate_marks\n"
+        f"{context['student_code']},5,A,AB\n"
+        f"{context['second_student'].student_code},5,A,0\n"
+    )
+    imported = client.post(
+        f"/api/v1/assessments/{assessment_id}/imports/csv",
+        headers=headers(token),
+        files={"file": ("assessment.csv", csv_content.encode(), "text/csv")},
+    )
+
+    assert imported.status_code == 201, imported.text
+    body = imported.json()
+    absent_row = next(
+        row for row in body["rows"]
+        if row["student_business_id"] == context["student_code"]
+    )
+    zero_row = next(
+        row for row in body["rows"]
+        if row["student_business_id"] == context["second_student"].student_code
+    )
+    assert absent_row["is_absent"] is True
+    assert absent_row["aggregate_marks"] is None
+    assert absent_row["validation_status"] == "VALID"
+    assert zero_row["is_absent"] is False
+    assert zero_row["aggregate_marks"] == "0.00"
+
+    marked_absent = client.patch(
+        f"/api/v1/assessments/imports/rows/{zero_row['id']}/marks",
+        headers=headers(token),
+        json={"aggregate_marks": None, "is_absent": True},
+    )
+    assert marked_absent.status_code == 200, marked_absent.text
+    assert marked_absent.json()["is_absent"] is True
+    assert marked_absent.json()["aggregate_marks"] is None
+
+    restored_zero = client.patch(
+        f"/api/v1/assessments/imports/rows/{zero_row['id']}/marks",
+        headers=headers(token),
+        json={"aggregate_marks": "0", "is_absent": False},
+    )
+    assert restored_zero.status_code == 200, restored_zero.text
+    assert restored_zero.json()["is_absent"] is False
+    assert restored_zero.json()["aggregate_marks"] == "0.00"
+
+    submitted = client.post(
+        f"/api/v1/assessments/{assessment_id}/submit",
+        headers=headers(token),
+    )
+    assert submitted.status_code == 200, submitted.text
+
+    results = client.get(
+        f"/api/v1/assessments/{assessment_id}/results",
+        headers=headers(token),
+    )
+    assert results.status_code == 200, results.text
+    saved_absence = next(
+        result for result in results.json()
+        if result["student_business_id"] == context["student_code"]
+    )
+    saved_zero = next(
+        result for result in results.json()
+        if result["student_business_id"] == context["second_student"].student_code
+    )
+    assert saved_absence["is_absent"] is True
+    assert saved_absence["aggregate_marks"] is None
+    assert saved_zero["is_absent"] is False
+    assert saved_zero["aggregate_marks"] == "0.00"
+
+
 @pytest.mark.parametrize(
     ("csv_content", "expected_detail"),
     [

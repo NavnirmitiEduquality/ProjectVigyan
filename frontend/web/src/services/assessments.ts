@@ -47,6 +47,7 @@ export interface AssessmentImportRow {
   source_class: string | null
   source_division: string | null
   aggregate_marks: number | null
+  is_absent: boolean
   student_id: string | null
   validation_status: AssessmentValidationStatus
   validation_message: string | null
@@ -75,7 +76,8 @@ export interface AssessmentRowMappingInput {
 }
 
 export interface AssessmentRowMarksInput {
-  aggregate_marks: number
+  aggregate_marks: number | null
+  is_absent?: boolean
 }
 
 export class AssessmentServiceError extends Error {
@@ -320,7 +322,8 @@ export interface AssessmentResult {
   assessment_id: string
   student_id: string
   student_business_id: string
-  aggregate_marks: number
+  aggregate_marks: number | null
+  is_absent: boolean
 }
 
 export const submitAssessment = (assessmentId: string) =>

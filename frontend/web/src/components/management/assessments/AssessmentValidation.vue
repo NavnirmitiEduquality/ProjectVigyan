@@ -36,6 +36,7 @@ const successMessage = ref('')
 const drafts = reactive<Record<string, {
   businessId: string
   marks: string
+  isAbsent: boolean
   studentId: string
 }>>({})
 
@@ -46,6 +47,7 @@ function initialiseRows(result: AssessmentImport): void {
     drafts[row.id] = {
       businessId: row.student_business_id ?? '',
       marks: row.aggregate_marks === null ? '' : String(row.aggregate_marks),
+      isAbsent: row.is_absent,
       studentId: row.student_id ?? '',
     }
   }
@@ -124,6 +126,7 @@ function replaceRow(updatedRow: AssessmentImportRow): void {
     marks: updatedRow.aggregate_marks === null
       ? ''
       : String(updatedRow.aggregate_marks),
+    isAbsent: updatedRow.is_absent,
     studentId: updatedRow.student_id ?? '',
   }
 
@@ -182,19 +185,19 @@ async function saveBusinessId(row: AssessmentImportRow): Promise<void> {
 async function saveMarks(row: AssessmentImportRow): Promise<void> {
   const rawMarks = drafts[row.id]?.marks.trim()
 
-  if (!rawMarks) {
+  if (!drafts[row.id]?.isAbsent && !rawMarks) {
     pageError.value = 'Enter aggregate marks before saving.'
     return
   }
 
-  const marks = Number(rawMarks)
+  const marks = drafts[row.id]?.isAbsent ? null : Number(rawMarks)
 
-  if (!Number.isFinite(marks) || marks < 0) {
+  if (marks !== null && (!Number.isFinite(marks) || marks < 0)) {
     pageError.value = 'Enter a valid non-negative marks value.'
     return
   }
 
-  if (marks > Number(props.assessment.maximum_marks)) {
+  if (marks !== null && marks > Number(props.assessment.maximum_marks)) {
     pageError.value = `Marks cannot exceed ${props.assessment.maximum_marks}.`
     return
   }
@@ -205,11 +208,14 @@ async function saveMarks(row: AssessmentImportRow): Promise<void> {
 
   try {
     const updated = await updateAssessmentRowMarks(row.id, {
+      is_absent: drafts[row.id]?.isAbsent ?? false,
       aggregate_marks: marks,
     })
 
     replaceRow(updated)
-    successMessage.value = `Marks corrected for row ${row.row_number}.`
+    successMessage.value = updated.is_absent
+      ? `Student marked absent for row ${row.row_number}.`
+      : `Marks corrected for row ${row.row_number}.`
   } catch (error) {
     pageError.value = error instanceof Error
       ? error.message
@@ -429,15 +435,20 @@ function statusClass(status: AssessmentImportRow['validation_status']): string {
               min="0"
               :max="Number(assessment.maximum_marks)"
               step="any"
+              :disabled="drafts[row.id].isAbsent"
               placeholder="Enter marks"
             />
+            <label class="absence-option">
+              <input v-model="drafts[row.id].isAbsent" type="checkbox" />
+              Student was absent
+            </label>
             <button
               class="button button-small button-secondary"
               type="button"
               :disabled="savingRow === row.id"
               @click="saveMarks(row)"
             >
-              Save marks
+              {{ drafts[row.id].isAbsent ? 'Save absence' : 'Save marks' }}
             </button>
           </div>
         </div>
@@ -499,8 +510,9 @@ function statusClass(status: AssessmentImportRow['validation_status']): string {
       <strong>Missing-student reconciliation</strong>
       <p>
         Students missing from the uploaded file appear as blocking error rows.
-        Resolve these rows by supplying the correct Business ID, marks and
-        student mapping. They cannot be ignored during submission.
+        Resolve these rows by supplying the correct Business ID and student
+        mapping, then enter marks or mark the student absent. They cannot be
+        ignored during submission.
       </p>
     </div>
 
@@ -749,6 +761,19 @@ function statusClass(status: AssessmentImportRow['validation_status']): string {
   color: inherit;
   font: inherit;
   font-size: 13px;
+}
+
+.absence-option {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.absence-option input {
+  width: auto;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
 }
 
 .mapping-panel {
