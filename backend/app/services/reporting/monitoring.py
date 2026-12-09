@@ -342,45 +342,50 @@ def get_school_monitoring(db: Session, filters: ReportingFilters) -> dict:
         )
 
         for assessment in assessment_rows:
-            latest_assessments.setdefault(assessment.school_id, assessment)
-
-    baseline_assessments = {
-        assessment.school_id: assessment
-        for assessment in (
-            db.query(Assessment)
-            .filter(
-                Assessment.school_id.in_(school_ids),
-                Assessment.assessment_type == "BASELINE",
-                Assessment.data_origin == "PRODUCTION",
-                *(
-                    [Assessment.academic_year_id == filters.academic_year_id]
-                    if filters.academic_year_id is not None
-                    else []
-                ),
+            latest_assessments.setdefault(
+                (assessment.school_id, assessment.class_level),
+                assessment,
             )
-            .order_by(Assessment.school_id, Assessment.assessment_date.desc())
-            .all()
-        )
-    }
 
-    endline_assessments = {
-        assessment.school_id: assessment
-        for assessment in (
-            db.query(Assessment)
-            .filter(
-                Assessment.school_id.in_(school_ids),
-                Assessment.assessment_type == "ENDLINE",
-                Assessment.data_origin == "PRODUCTION",
-                *(
-                    [Assessment.academic_year_id == filters.academic_year_id]
-                    if filters.academic_year_id is not None
-                    else []
-                ),
-            )
-            .order_by(Assessment.school_id, Assessment.assessment_date.desc())
-            .all()
+    baseline_assessments = {}
+    for assessment in (
+        db.query(Assessment)
+        .filter(
+            Assessment.school_id.in_(school_ids),
+            Assessment.assessment_type == "BASELINE",
+            Assessment.data_origin == "PRODUCTION",
+            *(
+                [Assessment.academic_year_id == filters.academic_year_id]
+                if filters.academic_year_id is not None
+                else []
+            ),
         )
-    }
+        .order_by(Assessment.school_id, Assessment.assessment_date.desc())
+        .all()
+    ):
+        baseline_assessments.setdefault(
+            (assessment.school_id, assessment.class_level), assessment
+        )
+
+    endline_assessments = {}
+    for assessment in (
+        db.query(Assessment)
+        .filter(
+            Assessment.school_id.in_(school_ids),
+            Assessment.assessment_type == "ENDLINE",
+            Assessment.data_origin == "PRODUCTION",
+            *(
+                [Assessment.academic_year_id == filters.academic_year_id]
+                if filters.academic_year_id is not None
+                else []
+            ),
+        )
+        .order_by(Assessment.school_id, Assessment.assessment_date.desc())
+        .all()
+    ):
+        endline_assessments.setdefault(
+            (assessment.school_id, assessment.class_level), assessment
+        )
     for school in schools:
         empty_attendance = {
             "eligible_record_count": 0,
@@ -388,9 +393,40 @@ def get_school_monitoring(db: Session, filters: ReportingFilters) -> dict:
             "absent_record_count": 0,
             "attendance_percentage": 0.0,
         }
-        latest_assessment = latest_assessments.get(school.id)
-        baseline_assessment = baseline_assessments.get(school.id)
-        endline_assessment = endline_assessments.get(school.id)
+        latest_assessment = max(
+            (
+                assessment
+                for (school_id, _), assessment in latest_assessments.items()
+                if school_id == school.id
+            ),
+            key=lambda assessment: (
+                assessment.assessment_date or date.min,
+                assessment.sequence_no,
+            ),
+            default=None,
+        )
+        baseline_assessment = baseline_assessments.get((school.id, None))
+        endline_assessment = endline_assessments.get((school.id, None))
+        if baseline_assessment is None:
+            baseline_assessment = max(
+                (
+                    assessment
+                    for (school_id, _), assessment in baseline_assessments.items()
+                    if school_id == school.id
+                ),
+                key=lambda assessment: assessment.assessment_date or date.min,
+                default=None,
+            )
+        if endline_assessment is None:
+            endline_assessment = max(
+                (
+                    assessment
+                    for (school_id, _), assessment in endline_assessments.items()
+                    if school_id == school.id
+                ),
+                key=lambda assessment: assessment.assessment_date or date.min,
+                default=None,
+            )
 
         assessment_summary = {
             "latest": None,
@@ -404,6 +440,7 @@ def get_school_monitoring(db: Session, filters: ReportingFilters) -> dict:
                 "assessment_id": latest_assessment.id,
                 "assessment_type": latest_assessment.assessment_type,
                 "sequence_no": latest_assessment.sequence_no,
+                "class_level": latest_assessment.class_level,
                 "name": latest_assessment.name,
                 "assessment_date": latest_assessment.assessment_date,
                 "maximum_marks": latest_assessment.maximum_marks,
@@ -538,6 +575,7 @@ def _class_assessment_report(
         "academic_year_id": report["academic_year_id"],
         "assessment_type": assessment.assessment_type,
         "sequence_no": assessment.sequence_no,
+        "class_level": assessment.class_level,
         "name": assessment.name,
         "assessment_date": assessment.assessment_date,
         "maximum_marks": assessment.maximum_marks,
@@ -638,7 +676,7 @@ def get_class_monitoring(db: Session, filters: ReportingFilters) -> dict:
         )
         for assessment in assessment_rows:
             latest_assessments.setdefault(
-                assessment.school_id, assessment
+                (assessment.school_id, assessment.class_level), assessment
             )
 
     for assessment in (
@@ -660,7 +698,9 @@ def get_class_monitoring(db: Session, filters: ReportingFilters) -> dict:
         )
         .all()
     ):
-        baseline_assessments.setdefault(assessment.school_id, assessment)
+        baseline_assessments.setdefault(
+            (assessment.school_id, assessment.class_level), assessment
+        )
 
     for assessment in (
         db.query(Assessment)
@@ -681,7 +721,9 @@ def get_class_monitoring(db: Session, filters: ReportingFilters) -> dict:
         )
         .all()
     ):
-        endline_assessments.setdefault(assessment.school_id, assessment)
+        endline_assessments.setdefault(
+            (assessment.school_id, assessment.class_level), assessment
+        )
 
     scoped = ReportingFilters(
         authorized_school_ids={
@@ -936,9 +978,18 @@ def get_class_monitoring(db: Session, filters: ReportingFilters) -> dict:
             completed_with_evidence.get(division.id, 0)
         )
 
-        latest = latest_assessments.get(school.id)
-        baseline = baseline_assessments.get(school.id)
-        endline = endline_assessments.get(school.id)
+        latest = latest_assessments.get(
+            (school.id, division.class_level),
+            latest_assessments.get((school.id, None)),
+        )
+        baseline = baseline_assessments.get(
+            (school.id, division.class_level),
+            baseline_assessments.get((school.id, None)),
+        )
+        endline = endline_assessments.get(
+            (school.id, division.class_level),
+            endline_assessments.get((school.id, None)),
+        )
 
         assessment_summary = {
             "latest": _class_assessment_report(
@@ -1129,7 +1180,7 @@ def get_student_monitoring(
 
     # Build assessment summaries for only the students on this page.
     page_school_ids = {school.id for _, _, school in rows}
-    assessment_by_school = {}
+    assessment_by_school_and_class = {}
 
     if filters.academic_year_id is not None and page_school_ids:
         assessment_rows = (
@@ -1149,8 +1200,8 @@ def get_student_monitoring(
         )
 
         for assessment_row in assessment_rows:
-            school_assessments = assessment_by_school.setdefault(
-                assessment_row.school_id,
+            school_assessments = assessment_by_school_and_class.setdefault(
+                (assessment_row.school_id, assessment_row.class_level),
                 {"latest": None, "baseline": None, "endline": None},
             )
             if school_assessments["latest"] is None:
@@ -1168,7 +1219,7 @@ def get_student_monitoring(
 
     page_assessment_ids = {
         assessment.id
-        for school_assessments in assessment_by_school.values()
+        for school_assessments in assessment_by_school_and_class.values()
         for assessment in school_assessments.values()
         if assessment is not None
     }
@@ -1235,11 +1286,17 @@ def get_student_monitoring(
             "attendance_percentage": 0.0,
         })
         baseline_summary = student_assessment_summary(
-            assessment_by_school.get(school.id, {}).get("baseline"),
+            assessment_by_school_and_class.get(
+                (school.id, division.class_level),
+                assessment_by_school_and_class.get((school.id, None), {}),
+            ).get("baseline"),
             student,
         )
         endline_summary = student_assessment_summary(
-            assessment_by_school.get(school.id, {}).get("endline"),
+            assessment_by_school_and_class.get(
+                (school.id, division.class_level),
+                assessment_by_school_and_class.get((school.id, None), {}),
+            ).get("endline"),
             student,
         )
         items.append({
@@ -1255,7 +1312,10 @@ def get_student_monitoring(
             "division": division.division,
             "assessment": {
                 "latest": student_assessment_summary(
-                    assessment_by_school.get(school.id, {}).get("latest"),
+                    assessment_by_school_and_class.get(
+                        (school.id, division.class_level),
+                        assessment_by_school_and_class.get((school.id, None), {}),
+                    ).get("latest"),
                     student,
                 ),
                 "baseline": baseline_summary,

@@ -54,6 +54,7 @@ class AssessmentService:
         academic_year_id: UUID,
         school_id: UUID,
         assessment_type: str,
+        class_level: int,
         sequence_no: int | None,
         name: str | None,
         assessment_date,
@@ -71,6 +72,15 @@ class AssessmentService:
         if assessment_type not in {"BASELINE", "MIDLINE", "ENDLINE"}:
             raise AssessmentValidationError(
                 "assessment_type must be BASELINE, MIDLINE, or ENDLINE."
+            )
+
+        if (
+            not isinstance(class_level, int)
+            or isinstance(class_level, bool)
+            or class_level not in {5, 6, 7}
+        ):
+            raise AssessmentValidationError(
+                "class_level must be 5, 6, or 7."
             )
 
         if not isinstance(sequence_no, int) or isinstance(sequence_no, bool):
@@ -100,16 +110,25 @@ class AssessmentService:
                 "maximum_marks must be greater than zero."
             )
 
+        academic_year = self.db.get(AcademicYear, academic_year_id)
+        if not academic_year:
+            raise AssessmentValidationError(
+                "Academic year not found."
+            )
+        if assessment_date is None:
+            raise AssessmentValidationError(
+                "assessment_date is required."
+            )
+        if not academic_year.start_date <= assessment_date <= academic_year.end_date:
+            raise AssessmentValidationError(
+                "assessment_date must be within the selected academic year."
+            )
+
         data_origin = str(data_origin).strip().upper()
 
         if data_origin not in {"PRODUCTION", "DEMO", "TEST"}:
             raise AssessmentValidationError(
                 "data_origin must be PRODUCTION, DEMO, or TEST."
-            )
-
-        if not self.db.get(AcademicYear, academic_year_id):
-            raise AssessmentValidationError(
-                "Academic year not found."
             )
 
         if not self.db.get(School, school_id):
@@ -124,6 +143,7 @@ class AssessmentService:
                 Assessment.school_id == school_id,
                 Assessment.assessment_type == assessment_type,
                 Assessment.sequence_no == sequence_no,
+                Assessment.class_level == class_level,
             )
             .first()
         )
@@ -134,11 +154,11 @@ class AssessmentService:
             )
 
         generated_name = name or (
-            "Baseline"
+            f"Baseline — Class {class_level}"
             if assessment_type == "BASELINE"
-            else "Endline"
+            else f"Endline — Class {class_level}"
             if assessment_type == "ENDLINE"
-            else f"Midline Assessment {sequence_no}"
+            else f"Midline Assessment {sequence_no} — Class {class_level}"
         )
 
         assessment = Assessment(
@@ -146,6 +166,7 @@ class AssessmentService:
             school_id=school_id,
             assessment_type=assessment_type,
             sequence_no=sequence_no,
+            class_level=class_level,
             name=generated_name,
             assessment_date=assessment_date,
             maximum_marks=maximum_marks,
@@ -193,7 +214,6 @@ class AssessmentService:
                 "Every selected class/division must be active and belong "
                 "to the assessment's school."
             )
-
         existing_scopes = (
             self.db.query(AssessmentClassDivision)
             .filter(
@@ -205,9 +225,21 @@ class AssessmentService:
             scope.class_division_id for scope in existing_scopes
         }
         requested_ids = set(class_division_ids)
-
         if existing_ids == requested_ids:
             return assessment
+
+        selected_class_levels = {division.class_level for division in divisions}
+        if assessment.class_level is None:
+            if len(selected_class_levels) != 1:
+                raise AssessmentValidationError(
+                    "Assessment scope must contain only one class."
+                )
+            assessment.class_level = selected_class_levels.pop()
+        if any(division.class_level != assessment.class_level for division in divisions):
+            raise AssessmentValidationError(
+                "Assessment scope must contain only class divisions "
+                "matching the assessment class."
+            )
 
         # A changed scope invalidates every previous draft import.
         # Keep the rows for traceability, but make them unsubmitable.

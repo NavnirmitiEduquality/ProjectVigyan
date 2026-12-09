@@ -145,6 +145,7 @@ def get_assessment_report(db: Session, assessment_id, authorized_school_ids) -> 
         "school_id": assessment.school_id,
         "assessment_type": assessment.assessment_type,
         "sequence_no": assessment.sequence_no,
+        "class_level": assessment.class_level,
         "name": assessment.name,
         "assessment_date": assessment.assessment_date,
         "maximum_marks": assessment.maximum_marks,
@@ -189,27 +190,19 @@ def get_longitudinal_report(db: Session, assessment_id, authorized_school_ids) -
         and current.school_id not in authorized_school_ids
     ):
         raise LookupError("Assessment not found.")
-    baseline = (
-        db.query(Assessment)
-        .filter(
+    baseline_query = db.query(Assessment).filter(
             Assessment.school_id == current.school_id,
             Assessment.academic_year_id == current.academic_year_id,
             Assessment.assessment_type == "BASELINE",
             Assessment.data_origin == "PRODUCTION",
         )
-        .one_or_none()
-    )
-    endline = (
-        db.query(Assessment)
-        .filter(
+    endline_query = db.query(Assessment).filter(
             Assessment.school_id == current.school_id,
             Assessment.academic_year_id == current.academic_year_id,
             Assessment.assessment_type == "ENDLINE",
             Assessment.data_origin == "PRODUCTION",
         )
-        .one_or_none()
-    )
-    midline_assessments = (
+    midline_query = (
         db.query(Assessment)
         .filter(
             Assessment.school_id == current.school_id,
@@ -217,9 +210,22 @@ def get_longitudinal_report(db: Session, assessment_id, authorized_school_ids) -
             Assessment.assessment_type == "MIDLINE",
             Assessment.data_origin == "PRODUCTION",
         )
-        .order_by(Assessment.sequence_no, Assessment.assessment_date, Assessment.id)
-        .all()
     )
+    class_filter = (
+        Assessment.class_level.is_(None)
+        if current.class_level is None
+        else Assessment.class_level == current.class_level
+    )
+    baseline_query = baseline_query.filter(class_filter)
+    endline_query = endline_query.filter(class_filter)
+    midline_query = midline_query.filter(class_filter)
+    baseline = baseline_query.one_or_none()
+    endline = endline_query.one_or_none()
+    midline_assessments = midline_query.order_by(
+        Assessment.sequence_no,
+        Assessment.assessment_date,
+        Assessment.id,
+    ).all()
 
     def summarize_midline(assessment):
         results = (
@@ -243,6 +249,7 @@ def get_longitudinal_report(db: Session, assessment_id, authorized_school_ids) -
 
         return {
             "assessment_id": assessment.id,
+            "class_level": assessment.class_level,
             "sequence_no": assessment.sequence_no,
             "name": assessment.name,
             "assessment_date": assessment.assessment_date,

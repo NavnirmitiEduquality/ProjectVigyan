@@ -14,6 +14,7 @@ export interface Assessment {
   school_id: string
   assessment_type: AssessmentType
   sequence_no: number
+  class_level: number | null
   name: string
   assessment_date: string | null
   maximum_marks: number
@@ -24,9 +25,10 @@ export interface AssessmentCreateInput {
   academic_year_id: string
   school_id: string
   assessment_type: AssessmentType
+  class_level: 5 | 6 | 7
   sequence_no?: number
   name?: string
-  assessment_date?: string
+  assessment_date: string
   maximum_marks: number
 }
 

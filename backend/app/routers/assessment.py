@@ -36,9 +36,10 @@ class AssessmentCreate(BaseModel):
     academic_year_id: UUID
     school_id: UUID
     assessment_type: str
+    class_level: int = Field(ge=5, le=7)
     sequence_no: int | None = Field(default=None, ge=1)
     name: str | None = Field(default=None, min_length=1, max_length=150)
-    assessment_date: date | None = None
+    assessment_date: date
     maximum_marks: Decimal = Field(gt=0)
     data_origin: str = "PRODUCTION"
 
@@ -93,6 +94,7 @@ class AssessmentResponse(BaseModel):
     school_id: UUID
     assessment_type: str
     sequence_no: int
+    class_level: int | None
     name: str
     assessment_date: date | None
     maximum_marks: Decimal

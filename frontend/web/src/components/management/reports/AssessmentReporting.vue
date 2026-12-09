@@ -292,6 +292,10 @@ function optionLabel(assessment: Assessment): string {
         <template v-else-if="assessmentReport">
           <dl class="assessment-metrics">
             <div>
+              <dt>Class</dt>
+              <dd>{{ assessmentReport.class_level ? `Class ${assessmentReport.class_level}` : '—' }}</dd>
+            </div>
+            <div>
               <dt>Assessment date</dt>
               <dd>{{ formatDate(assessmentReport.assessment_date) }}</dd>
             </div>
@@ -406,6 +410,7 @@ function optionLabel(assessment: Assessment): string {
                 <thead>
                   <tr>
                     <th scope="col">Assessment</th>
+                    <th scope="col">Class</th>
                     <th scope="col">Date</th>
                     <th scope="col">Status</th>
                     <th scope="col">Valid results</th>
@@ -420,6 +425,7 @@ function optionLabel(assessment: Assessment): string {
                     <th scope="row">
                       {{ formatMidline(midline) }} · {{ midline.name }}
                     </th>
+                    <td>{{ midline.class_level ? `Class ${midline.class_level}` : '—' }}</td>
                     <td>{{ formatDate(midline.assessment_date) }}</td>
                     <td>{{ statusLabel(midline.status) }}</td>
                     <td>{{ formatCount(midline.valid_submitted_results) }}</td>

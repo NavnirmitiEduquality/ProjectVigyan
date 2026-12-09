@@ -15,7 +15,7 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 PROJECT_ROOT = BACKEND_DIR.parent
 COMPOSE_ENV = PROJECT_ROOT / ".env.compose"
 TEST_DATABASE = "vigyan_test"
-REQUIRED_REVISION = "b1d5e3a8c902"
+REQUIRED_REVISION = "c2471ad9f602"
 
 
 def build_test_database_url() -> URL:

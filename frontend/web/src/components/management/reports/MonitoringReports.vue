@@ -484,8 +484,16 @@ function assessmentScore(
                 <td>{{ formatPercentage(item.evidence.completeness_percentage) }}</td>
                 <td>{{ formatCount(item.observations.classroom_observations) }} / {{ formatCount(item.observations.classroom_reports_pending) }} / {{ formatCount(item.observations.classroom_reports_complete) }}</td>
                 <td>{{ formatCount(item.observations.stem_inspections) }} / {{ formatCount(item.observations.stem_reports_pending) }} / {{ formatCount(item.observations.stem_reports_complete) }}</td>
-                <td>{{ formatPercentage(item.assessment.baseline?.average_percentage) }}</td>
-                <td>{{ formatPercentage(item.assessment.endline?.average_percentage) }}</td>
+                <td>
+                  {{ item.assessment.baseline?.class_level
+                    ? `Class ${item.assessment.baseline.class_level} · `
+                    : '' }}{{ formatPercentage(item.assessment.baseline?.average_percentage) }}
+                </td>
+                <td>
+                  {{ item.assessment.endline?.class_level
+                    ? `Class ${item.assessment.endline.class_level} · `
+                    : '' }}{{ formatPercentage(item.assessment.endline?.average_percentage) }}
+                </td>
                 <td>{{ formatChange(item.assessment.longitudinal?.average_percentage_point_change) }}</td>
               </tr>
             </tbody>

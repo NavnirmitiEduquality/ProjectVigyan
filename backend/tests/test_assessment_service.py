@@ -148,12 +148,14 @@ def create_assessment(
     sequence_no=None,
     maximum_marks=20,
     *,
+    class_level=5,
     configure_scope=True,
 ):
     assessment = AssessmentService(context["db"]).create_assessment(
         academic_year_id=context["year"].id,
         school_id=context["school"].id,
         assessment_type=assessment_type,
+        class_level=class_level,
         sequence_no=sequence_no,
         name=None,
         assessment_date=date(2026, 5, 1),
@@ -208,6 +210,38 @@ def test_multiple_midlines_and_duplicate_event_rejection(assessment_context):
         create_assessment(assessment_context, "MIDLINE", 1)
 
 
+def test_assessments_are_unique_per_class_and_scope_matches_class(
+    assessment_context,
+):
+    class_five = create_assessment(assessment_context)
+    class_six = create_assessment(
+        assessment_context,
+        class_level=6,
+        configure_scope=False,
+    )
+    assert class_five.id != class_six.id
+
+    with pytest.raises(AssessmentValidationError, match="only class divisions"):
+        set_assessment_scope(assessment_context, class_six)
+
+    with pytest.raises(AssessmentValidationError, match="already exists"):
+        create_assessment(assessment_context)
+
+
+def test_assessment_date_must_be_within_academic_year(assessment_context):
+    with pytest.raises(AssessmentValidationError, match="within the selected"):
+        AssessmentService(assessment_context["db"]).create_assessment(
+            academic_year_id=assessment_context["year"].id,
+            school_id=assessment_context["school"].id,
+            assessment_type="BASELINE",
+            class_level=5,
+            sequence_no=1,
+            name=None,
+            assessment_date=date(2027, 4, 1),
+            maximum_marks=Decimal("20"),
+        )
+
+
 @pytest.mark.parametrize(
     ("assessment_type", "sequence_no"),
     [("BASELINE", 2), ("ENDLINE", 2), ("MIDLINE", 0)],
@@ -237,6 +271,7 @@ def test_nonexistent_parent_rejected(assessment_context):
             academic_year_id=uuid4(),
             school_id=assessment_context["school"].id,
             assessment_type="BASELINE",
+            class_level=5,
             sequence_no=1,
             name=None,
             assessment_date=None,
@@ -247,6 +282,7 @@ def test_nonexistent_parent_rejected(assessment_context):
             academic_year_id=assessment_context["year"].id,
             school_id=uuid4(),
             assessment_type="BASELINE",
+            class_level=5,
             sequence_no=1,
             name=None,
             assessment_date=None,

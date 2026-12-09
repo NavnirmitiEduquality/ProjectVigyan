@@ -14,7 +14,7 @@ PROJECT_ROOT = BACKEND_DIR.parent
 COMPOSE_ENV = PROJECT_ROOT / ".env.compose"
 APPLICATION_DATABASE = "vigyan_compose"
 TEST_DATABASE = "vigyan_test"
-REQUIRED_REVISION = "b1d5e3a8c902"
+REQUIRED_REVISION = "c2471ad9f602"
 
 
 def build_database_url() -> URL:

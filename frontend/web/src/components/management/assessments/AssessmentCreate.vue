@@ -28,23 +28,33 @@ const optionsError = ref('')
 const academicYearId = ref('')
 const schoolId = ref('')
 const assessmentType = ref<AssessmentType>('BASELINE')
+const classLevel = ref<5 | 6 | 7 | null>(null)
 const sequenceNo = ref(1)
 const assessmentName = ref('')
 const assessmentDate = ref('')
-const maximumMarks = ref('100')
+const maximumMarks = ref('')
 
 const isMidline = computed(() => assessmentType.value === 'MIDLINE')
+const selectedAcademicYear = computed(() =>
+  academicYears.value.find(year => year.id === academicYearId.value),
+)
 
 const canSubmit = computed(() => {
   const marks = Number(maximumMarks.value)
+  const date = assessmentDate.value
 
   return (
     !loadingOptions.value &&
     !saving.value &&
     academicYearId.value !== '' &&
     schoolId.value !== '' &&
+    classLevel.value !== null &&
     Number.isFinite(marks) &&
     marks > 0 &&
+    date !== '' &&
+    selectedAcademicYear.value !== undefined &&
+    date >= selectedAcademicYear.value.start_date &&
+    date <= selectedAcademicYear.value.end_date &&
     (!isMidline.value ||
       (Number.isInteger(sequenceNo.value) && sequenceNo.value >= 1))
   )
@@ -94,8 +104,9 @@ function handleTypeChange(): void {
 
 async function submit(): Promise<void> {
   error.value = ''
+  const selectedClassLevel = classLevel.value
 
-  if (!canSubmit.value) {
+  if (!canSubmit.value || selectedClassLevel === null) {
     error.value = 'Complete all required fields with valid values.'
     return
   }
@@ -104,6 +115,8 @@ async function submit(): Promise<void> {
     academic_year_id: academicYearId.value,
     school_id: schoolId.value,
     assessment_type: assessmentType.value,
+    class_level: selectedClassLevel,
+    assessment_date: assessmentDate.value,
     maximum_marks: Number(maximumMarks.value),
   }
 
@@ -113,10 +126,6 @@ async function submit(): Promise<void> {
 
   if (assessmentName.value.trim()) {
     input.name = assessmentName.value.trim()
-  }
-
-  if (assessmentDate.value) {
-    input.assessment_date = assessmentDate.value
   }
 
   saving.value = true
@@ -222,6 +231,17 @@ onMounted(loadOptions)
         </label>
 
         <label class="form-field">
+          <span>Class *</span>
+          <select v-model.number="classLevel" required>
+            <option :value="null" disabled>Select class</option>
+            <option :value="5">Class 5</option>
+            <option :value="6">Class 6</option>
+            <option :value="7">Class 7</option>
+          </select>
+          <small>Create a separate assessment for each class.</small>
+        </label>
+
+        <label class="form-field">
           <span>Assessment type *</span>
           <select
             v-model="assessmentType"
@@ -261,9 +281,18 @@ onMounted(loadOptions)
         </label>
 
         <label class="form-field">
-          <span>Assessment date</span>
-          <input v-model="assessmentDate" type="date" />
-          <small>Optional date of the assessment.</small>
+          <span>Assessment date *</span>
+          <input
+            v-model="assessmentDate"
+            type="date"
+            :min="selectedAcademicYear?.start_date"
+            :max="selectedAcademicYear?.end_date"
+            required
+          />
+          <small>
+            Choose a date within
+            {{ selectedAcademicYear?.name || 'the selected academic year' }}.
+          </small>
         </label>
 
         <label class="form-field">
@@ -276,7 +305,7 @@ onMounted(loadOptions)
             required
           />
           <small>
-            The maximum aggregate score students can receive.
+            Enter the maximum aggregate score for this class assessment.
           </small>
         </label>
       </div>

@@ -14,7 +14,7 @@ PROJECT_ROOT = BACKEND_DIR.parent
 COMPOSE_ENV = PROJECT_ROOT / ".env.compose"
 
 TEST_DATABASE = "vigyan_test"
-REQUIRED_REVISION = "b1d5e3a8c902"
+REQUIRED_REVISION = "c2471ad9f602"
 TEST_FILES = [
     "tests/test_planning_notification_service.py",
     "tests/test_weekly_planning_compliance_job.py",

@@ -303,6 +303,7 @@ onMounted(loadDirectory)
                             <th>School</th>
                             <th>Academic year</th>
                             <th>Type</th>
+                            <th>Class</th>
                             <th>Date</th>
                             <th class="numeric-cell">Maximum marks</th>
                             <th>Status</th>
@@ -333,6 +334,7 @@ onMounted(loadDirectory)
                                 </span>
                             </td>
 
+                            <td>{{ assessment.class_level ? `Class ${assessment.class_level}` : '—' }}</td>
                             <td>{{ formatDate(assessment.assessment_date) }}</td>
 
                             <td class="numeric-cell">

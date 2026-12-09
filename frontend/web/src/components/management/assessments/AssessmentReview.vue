@@ -158,6 +158,10 @@ async function confirmSubmission(): Promise<void> {
           <strong>{{ assessment.sequence_no }}</strong>
         </div>
         <div>
+          <span>Class</span>
+          <strong>Class {{ assessment.class_level ?? '—' }}</strong>
+        </div>
+        <div>
           <span>Maximum marks</span>
           <strong>{{ assessment.maximum_marks }}</strong>
         </div>

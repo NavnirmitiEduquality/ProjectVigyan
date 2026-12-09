@@ -360,6 +360,7 @@ export interface AssessmentReport {
   school_id: string
   assessment_type: 'BASELINE' | 'MIDLINE' | 'ENDLINE'
   sequence_no: number
+  class_level: number | null
   name: string
   assessment_date: string | null
   maximum_marks: number
@@ -383,6 +384,7 @@ export interface AssessmentReport {
 
 export interface MidlineAssessmentReport {
   assessment_id: string
+  class_level: number | null
   sequence_no: number
   name: string
   assessment_date: string | null
@@ -958,6 +960,7 @@ export interface ClassAssessmentRecord {
   academic_year_id: string
   assessment_type: 'BASELINE' | 'MIDLINE' | 'ENDLINE'
   sequence_no: number
+  class_level: number | null
   name: string
   assessment_date: string
   maximum_marks: number
@@ -1058,7 +1061,7 @@ export interface SchoolMonitoringItem {
   assessment: {
     latest: Pick<
       ClassAssessmentRecord,
-      'assessment_id' | 'assessment_type' | 'sequence_no' | 'name' | 'assessment_date' | 'maximum_marks' | 'status'
+      'assessment_id' | 'assessment_type' | 'sequence_no' | 'class_level' | 'name' | 'assessment_date' | 'maximum_marks' | 'status'
     > | null
     baseline: AssessmentReport | null
     endline: AssessmentReport | null

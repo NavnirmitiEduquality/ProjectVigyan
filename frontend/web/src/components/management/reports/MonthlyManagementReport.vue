@@ -412,6 +412,7 @@ async function loadReport(retry = false): Promise<void> {
               <tr>
                 <th scope="col">Assessment</th>
                 <th scope="col">School</th>
+                <th scope="col">Class</th>
                 <th scope="col">Date</th>
                 <th scope="col">Type / status</th>
                 <th scope="col">Valid results</th>
@@ -427,6 +428,7 @@ async function loadReport(retry = false): Promise<void> {
               <tr v-for="event in report.assessments.events" :key="event.assessment_id">
                 <th scope="row">{{ event.name }}</th>
                 <td>{{ schoolName(event.school_id) }}</td>
+                <td>{{ event.class_level ? `Class ${event.class_level}` : '—' }}</td>
                 <td>{{ event.assessment_date ?? '—' }}</td>
                 <td>{{ event.assessment_type }} · {{ event.status }}</td>
                 <td>{{ formatCount(event.valid_submitted_results) }}</td>

@@ -35,6 +35,7 @@ class Assessment(Base):
     )
     assessment_type: Mapped[str] = mapped_column(String(20), nullable=False)
     sequence_no: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=1, server_default="1")
+    class_level: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
     name: Mapped[str] = mapped_column(String(150), nullable=False)
     assessment_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     maximum_marks: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
@@ -65,7 +66,7 @@ class Assessment(Base):
 
     __table_args__ = (
         UniqueConstraint(
-            "academic_year_id", "school_id", "assessment_type", "sequence_no",
+            "academic_year_id", "school_id", "assessment_type", "sequence_no", "class_level",
             name="uq_assessment_event",
         ),
         CheckConstraint(
@@ -73,6 +74,10 @@ class Assessment(Base):
             name="ck_assessment_type",
         ),
         CheckConstraint("sequence_no >= 1", name="ck_assessment_sequence"),
+        CheckConstraint(
+            "class_level IS NULL OR class_level IN (5, 6, 7)",
+            name="ck_assessment_class_level",
+        ),
         CheckConstraint("maximum_marks > 0", name="ck_assessment_maximum_marks"),
         CheckConstraint(
             "assessment_type = 'MIDLINE' OR sequence_no = 1",

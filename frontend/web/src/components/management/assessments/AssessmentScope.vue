@@ -24,10 +24,14 @@ const saving = ref(false)
 const errorMessage = ref('')
 const loadError = ref(false)
 
-const classLevels = [5, 6, 7] as const
+const classLevels = computed(() =>
+    props.assessment.class_level === null
+        ? [5, 6, 7]
+        : [props.assessment.class_level],
+)
 
 const groupedDivisions = computed(() =>
-    classLevels.map((level) => ({
+    classLevels.value.map((level) => ({
         level,
         divisions: divisions.value
             .filter((item) => item.class_level === level)
@@ -86,7 +90,9 @@ async function loadDivisions(): Promise<void> {
         divisions.value = result
             .filter((item) =>
                 item.status === 'ACTIVE'
-                && item.school_id === props.assessment.school_id,
+                && item.school_id === props.assessment.school_id
+                && (props.assessment.class_level === null
+                    || item.class_level === props.assessment.class_level),
             )
             .sort((a, b) =>
                 a.class_level - b.class_level
@@ -152,6 +158,10 @@ onMounted(loadDivisions)
             <div>
                 <span class="context-label">Assessment type</span>
                 <strong>{{ assessment.assessment_type }}</strong>
+            </div>
+            <div>
+                <span class="context-label">Class</span>
+                <strong>Class {{ assessment.class_level ?? '—' }}</strong>
             </div>
             <div>
                 <span class="context-label">Maximum marks</span>

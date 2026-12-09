@@ -259,7 +259,15 @@ def headers(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
-def create_assessment(context, token: str, school_id=None, *, configure_scope=True):
+def create_assessment(
+    context,
+    token: str,
+    school_id=None,
+    *,
+    class_level=5,
+    assessment_date="2026-05-01",
+    configure_scope=True,
+):
     response = client.post(
         "/api/v1/assessments",
         headers=headers(token),
@@ -267,6 +275,8 @@ def create_assessment(context, token: str, school_id=None, *, configure_scope=Tr
             "academic_year_id": str(context["year"].id),
             "school_id": str(school_id or context["school"].id),
             "assessment_type": "BASELINE",
+            "class_level": class_level,
+            "assessment_date": assessment_date,
             "maximum_marks": "20",
         },
     )
@@ -340,6 +350,47 @@ def test_unauthenticated_and_read_only_access(assessment_api_setup):
         headers=headers(viewer_token),
     ).status_code == 200
     assert create_assessment(context, viewer_token).status_code == 403
+
+
+def test_assessments_can_be_created_per_class_with_in_year_dates(
+    assessment_api_setup,
+):
+    context = assessment_api_setup
+    token = login(context["manager"])
+    class_five = create_assessment(context, token)
+    class_six = create_assessment(
+        context,
+        token,
+        class_level=6,
+        assessment_date="2026-08-15",
+        configure_scope=False,
+    )
+
+    assert class_five.status_code == 201, class_five.text
+    assert class_six.status_code == 201, class_six.text
+    assert class_five.json()["class_level"] == 5
+    assert class_six.json()["class_level"] == 6
+
+    duplicate = create_assessment(context, token)
+    assert duplicate.status_code == 400
+
+    outside_year = create_assessment(
+        context,
+        token,
+        class_level=7,
+        assessment_date="2027-04-01",
+        configure_scope=False,
+    )
+    assert outside_year.status_code == 400
+    assert "within the selected academic year" in outside_year.json()["detail"]
+
+    wrong_scope = set_assessment_scope(
+        context,
+        token,
+        class_six.json()["id"],
+    )
+    assert wrong_scope.status_code == 400
+    assert "matching the assessment class" in wrong_scope.json()["detail"]
 
 
 def test_manager_workflow_corrects_missing_student_and_locks(

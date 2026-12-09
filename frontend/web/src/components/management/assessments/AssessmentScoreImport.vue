@@ -157,6 +157,10 @@ function continueToValidation(): void {
         <strong>{{ assessment.assessment_type }}</strong>
       </div>
       <div>
+        <span>Class</span>
+        <strong>Class {{ assessment.class_level ?? '—' }}</strong>
+      </div>
+      <div>
         <span>Maximum marks</span>
         <strong>{{ assessment.maximum_marks }}</strong>
       </div>
@@ -427,7 +431,7 @@ function continueToValidation(): void {
 
 .assessment-context {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 16px;
   margin-bottom: 24px;
   padding: 18px;
