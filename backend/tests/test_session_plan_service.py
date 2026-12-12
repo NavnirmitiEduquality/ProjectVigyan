@@ -212,6 +212,56 @@ def test_create_week_creates_monday_to_sunday_week(db):
     assert week.para_teacher_id == teacher.id
 
 
+def test_create_week_allows_assignment_starting_during_week(db):
+    service = SessionPlanService()
+    divisions = get_demo_class_divisions(db, 1)
+    assignment_start = monday() + timedelta(days=5)
+    teacher = create_para_teacher(
+        db,
+        school_id=divisions[0].school_id,
+        start_date=assignment_start,
+    )
+
+    week = service.get_or_create_week(
+        db,
+        para_teacher_id=teacher.id,
+        week_start_date=monday(),
+        data_origin="TEST",
+    )
+
+    assert week.week_start_date == monday()
+    assert week.week_end_date == monday() + timedelta(days=6)
+
+    with pytest.raises(SessionPlanAccessError):
+        service.create_item(
+            db,
+            para_teacher_id=teacher.id,
+            session_plan_week_id=week.id,
+            class_division_id=divisions[0].id,
+            planned_date=monday(),
+            sequence_no=1,
+            data_origin="TEST",
+        )
+
+
+def test_create_week_rejects_assignment_starting_after_week(db):
+    service = SessionPlanService()
+    divisions = get_demo_class_divisions(db, 1)
+    teacher = create_para_teacher(
+        db,
+        school_id=divisions[0].school_id,
+        start_date=monday() + timedelta(days=7),
+    )
+
+    with pytest.raises(SessionPlanAccessError):
+        service.get_or_create_week(
+            db,
+            para_teacher_id=teacher.id,
+            week_start_date=monday(),
+            data_origin="TEST",
+        )
+
+
 def test_create_week_is_idempotent(db):
     service = SessionPlanService()
 

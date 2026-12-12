@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, time
+from datetime import date, time, timedelta
 from uuid import UUID
 
 from sqlalchemy.orm import Session
@@ -137,22 +137,22 @@ class SessionPlanService:
             db,
             para_teacher_id,
         )
+        week_end_date = week_start_date + timedelta(days=6)
 
         # A project/school assignment is required before planning data
-        # can be created. The actual class-level scope is checked when
-        # plan items are added.
+        # can be created. The actual class-level scope is checked for
+        # each planned date when plan items are added.
         self._ensure_teacher_assignment(
             db,
             para_teacher,
             week_start_date,
+            week_end_date,
         )
 
         week = SessionPlanWeek(
             para_teacher_id=para_teacher_id,
             week_start_date=week_start_date,
-            week_end_date=week_start_date.fromordinal(
-                week_start_date.toordinal() + 6
-            ),
+            week_end_date=week_end_date,
             data_origin=data_origin,
         )
 
@@ -767,17 +767,18 @@ class SessionPlanService:
         self,
         db: Session,
         para_teacher: User,
-        target_date: date,
+        week_start_date: date,
+        week_end_date: date,
     ) -> None:
         assignment = (
             db.query(UserAssignment)
             .filter(
                 UserAssignment.user_id == para_teacher.id,
                 UserAssignment.is_active.is_(True),
-                UserAssignment.start_date <= target_date,
+                UserAssignment.start_date <= week_end_date,
                 (
                     UserAssignment.end_date.is_(None)
-                    | (UserAssignment.end_date >= target_date)
+                    | (UserAssignment.end_date >= week_start_date)
                 ),
             )
             .first()
@@ -786,7 +787,7 @@ class SessionPlanService:
         if assignment is None:
             raise SessionPlanAccessError(
                 "Para-teacher is not assigned to an active "
-                "planning scope for this date."
+                "planning scope during this week."
             )
 
     def _ensure_class_division_access(
