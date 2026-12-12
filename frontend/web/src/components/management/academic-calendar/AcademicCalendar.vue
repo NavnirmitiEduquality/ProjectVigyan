@@ -738,7 +738,7 @@ onMounted(() => {
             <label v-if="canViewAll" class="calendar-filter">
                 <span>Para Teacher</span>
                 <select v-model="selectedTeacherId">
-                    <option value="">My calendar</option>
+                    <option value="">All para-teachers</option>
                     <option v-for="teacher in paraTeachers" :key="teacher.para_teacher_id"
                         :value="teacher.para_teacher_id">
                         {{ teacher.para_teacher_name || teacher.para_teacher_code }}

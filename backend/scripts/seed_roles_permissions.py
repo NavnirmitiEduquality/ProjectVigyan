@@ -173,6 +173,12 @@ PERMISSIONS = [
 
 
 # Permissions assigned to each role.
+MANAGEMENT_VIEW_PERMISSIONS = {
+    permission_code
+    for _, permission_code, _ in PERMISSIONS
+    if permission_code.endswith(".view")
+}
+
 ROLE_PERMISSIONS = {
     "PLATFORM_OWNER": "ALL",
 
@@ -301,29 +307,8 @@ ROLE_PERMISSIONS = {
         "planning_notification.view",
     },
 
-    "MANAGEMENT": {
-        "school.view",
-        "class.view",
-        "student.view",
-        "calendar.view",
-        "session.view",
-        "attendance.view",
-        "engagement.view",
-        "tlm.view",
-        "session_tlm.view",
-        "session_plan.view",
-        "session_plan.view_all",
-        "session_evidence.view",
-        "assessment.view",
-        "evidence.view",
-        "feedback.view",
-        "report.view",
-        "report.export",
-        "classroom_observation.view",
-        "stem_inspection.view",
-        "observation_notification.view",
-        "planning_notification.view",
-    },
+    "MANAGEMENT": MANAGEMENT_VIEW_PERMISSIONS
+    | {"session_plan.view_all", "report.export", "school_teacher.manage"},
 
     "STEM_COORDINATOR": {
         "school.view",

@@ -391,6 +391,53 @@ def test_project_wide_roles_can_view_another_teacher_calendar(
     assert response.status_code == 200, response.text
 
 
+def test_system_admin_calendar_defaults_to_all_para_teachers(calendar_setup):
+    token = login(calendar_setup["cross_teacher_role_emails"]["SYSTEM_ADMIN"])
+    db = SessionLocal()
+    try:
+        fixture_year = (
+            db.query(AcademicYear)
+            .filter(AcademicYear.id == calendar_setup["year_id"])
+            .one()
+        )
+    finally:
+        db.close()
+
+    with patch.object(
+        AcademicCalendarService,
+        "get_active_academic_year",
+        return_value=fixture_year,
+    ):
+        response = client.get(
+            "/api/v1/academic-calendar",
+            headers=auth_headers(token),
+            params={
+                "start_date": calendar_setup["week_start"].isoformat(),
+                "end_date": (
+                    calendar_setup["week_start"] + timedelta(days=6)
+                ).isoformat(),
+            },
+        )
+
+    assert response.status_code == 200, response.text
+    assert any(
+        session["session_plan_item_id"] == str(calendar_setup["item_id"])
+        for day in response.json()
+        for session in day["sessions"]
+    )
+
+
+def test_management_can_view_user_and_role_directories(calendar_setup):
+    token = login(calendar_setup["cross_teacher_role_emails"]["MANAGEMENT"])
+    headers = auth_headers(token)
+
+    users_response = client.get("/api/v1/users", headers=headers)
+    roles_response = client.get("/api/v1/users/roles", headers=headers)
+
+    assert users_response.status_code == 200, users_response.text
+    assert roles_response.status_code == 200, roles_response.text
+
+
 def test_data_manager_can_manage_holidays_and_list_them(calendar_setup):
     token = login(calendar_setup["data_manager_email"])
     db = SessionLocal()

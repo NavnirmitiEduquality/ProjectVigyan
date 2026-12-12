@@ -338,6 +338,12 @@ const activeAcademicYear = computed(
 const canManageCalendar = computed(
   () => props.currentUser?.permissions.includes('calendar.manage') ?? false,
 )
+const canPlanSessions = computed(
+  () =>
+    props.currentUser?.permissions.includes('session_planning.view') ||
+    props.currentUser?.permissions.includes('session_planning.manage') ||
+    false,
+)
 const isCreateAcademicYearOpen = ref(false)
 const isCreatingAcademicYear = ref(false)
 const createAcademicYearError = ref('')
@@ -1016,20 +1022,20 @@ onUnmounted(() => {
     <div class="ov-main" :class="mainMargin" id="ov-main-canvas">
 
       <ManagementHeader :is-rail-collapsed="isRailCollapsed" :title="activeSection === 'assessments' ? 'Assessment Directory'
-          : activeSection === 'schools' ? 'Schools & Classes'
-            : activeSection === 'students' ? 'Students Directory'
-              : activeSection === 'administration' ? 'Administration'
-                : activeSection === 'teachers' ? 'Teachers Directory'
-                  : activeSection === 'session-planning' ? 'Session Planning'
+        : activeSection === 'schools' ? 'Schools & Classes'
+          : activeSection === 'students' ? 'Students Directory'
+            : activeSection === 'administration' ? 'Administration'
+              : activeSection === 'teachers' ? 'Teachers Directory'
+                : activeSection === 'session-planning' ? 'Session Planning'
                   : activeSection === 'teaching-sessions' ? 'Teaching Sessions'
                     : activeSection === 'observations-inspections' ? 'Observations & Inspections'
                       : activeSection === 'reports' ? 'Reports & Analytics'
                         : activeSection === 'academic-calendar' ? 'Academic Calendar'
                           : 'Management Overview'
-        " :selected-year="selectedYear" :academic-years="academicYears" :is-loading-academic-years="isLoadingAcademicYears"
-        :academic-year-error="academicYearError" :can-manage-calendar="canManageCalendar" :theme-mode="themeMode"
-        :display-name="displayName" :user-initials="userInitials"
-        :unread-planning-notification-count="unreadPlanningNotificationCount"
+        " :selected-year="selectedYear" :academic-years="academicYears"
+        :is-loading-academic-years="isLoadingAcademicYears" :academic-year-error="academicYearError"
+        :can-manage-calendar="canManageCalendar" :theme-mode="themeMode" :display-name="displayName"
+        :user-initials="userInitials" :unread-planning-notification-count="unreadPlanningNotificationCount"
         :can-view-planning-notifications="canViewPlanningNotifications" :planning-notifications="planningNotifications"
         :is-loading-planning-notifications="isLoadingPlanningNotifications"
         :planning-notifications-error="planningNotificationsError" @open-mobile-drawer="openMobileDrawer"
@@ -1104,37 +1110,19 @@ onUnmounted(() => {
           :can-view-observations="canViewObservations" :can-view-inspections="canViewInspections"
           :is-loading="isLoadingOperations" :observations-error="observationsError"
           :inspections-error="inspectionsError" @refresh="loadOperationalSummaries" />
-        <ReportsView
-          v-else-if="activeSection === 'reports' && canViewReports"
-          :can-export="canExportReports"
-          :academic-year="selectedAcademicYear"
-          :academic-years="academicYears"
-          :filters="activeReportingFilters"
-          :schools="schools"
-          :class-divisions="availableClassDivisions"
-          :para-teachers="availableParaTeachers"
-          :is-loading-filters="isLoadingFilters"
-          :is-loading-academic-years="isLoadingAcademicYears"
-          :filter-options-error="filterOptionsError"
-          :date-range-error="dateRangeError"
-          :para-teacher-options-error="paraTeacherOptionsError"
-          :is-loading="isLoadingReports"
-          :delivery-report="deliveryReport"
-          :attendance-report="attendanceReport"
-          :engagement-report="engagementReport"
-          :delivery-trend="deliveryTrend"
-          :tlm-report="tlmReport"
-          :reporting-errors="reportingErrors"
-          :class-monitoring-items="classMonitoringItems"
-          :class-monitoring-error="classMonitoringError"
-          :evidence-coverage-stats="evidenceCoverageStats"
-          @update:start-date="filterStartDate = $event"
-          @update:end-date="filterEndDate = $event"
-          @update:school-id="selectedSchoolId = $event"
+        <ReportsView v-else-if="activeSection === 'reports' && canViewReports" :can-export="canExportReports"
+          :academic-year="selectedAcademicYear" :academic-years="academicYears" :filters="activeReportingFilters"
+          :schools="schools" :class-divisions="availableClassDivisions" :para-teachers="availableParaTeachers"
+          :is-loading-filters="isLoadingFilters" :is-loading-academic-years="isLoadingAcademicYears"
+          :filter-options-error="filterOptionsError" :date-range-error="dateRangeError"
+          :para-teacher-options-error="paraTeacherOptionsError" :is-loading="isLoadingReports"
+          :delivery-report="deliveryReport" :attendance-report="attendanceReport" :engagement-report="engagementReport"
+          :delivery-trend="deliveryTrend" :tlm-report="tlmReport" :reporting-errors="reportingErrors"
+          :class-monitoring-items="classMonitoringItems" :class-monitoring-error="classMonitoringError"
+          :evidence-coverage-stats="evidenceCoverageStats" @update:start-date="filterStartDate = $event"
+          @update:end-date="filterEndDate = $event" @update:school-id="selectedSchoolId = $event"
           @update:class-division-id="selectedClassDivisionId = $event"
-          @update:para-teacher-id="selectedParaTeacherId = $event"
-          @clear-filters="clearOverviewFilters"
-        />
+          @update:para-teacher-id="selectedParaTeacherId = $event" @clear-filters="clearOverviewFilters" />
         <template v-else>
           <section v-if="isCreateAcademicYearOpen" class="ov-create-year-panel" aria-labelledby="ov-create-year-title">
             <div class="ov-create-year-heading">
@@ -1525,15 +1513,14 @@ onUnmounted(() => {
               <h3 class="ov-shortcuts-title">Quick Operations Navigation</h3>
               <span class="ov-shortcuts-desc">Direct access to operational ledgers and workflows</span>
             </div>
+
             <div class="ov-shortcuts-grid">
               <!-- Academic Calendar -->
               <button v-if="canManageCalendar" type="button" class="ov-shortcut-card ov-shortcut-card--button"
                 @click="openCreateAcademicYear">
                 <div class="ov-shortcut-top">
                   <div class="ov-shortcut-icon ov-shortcut-icon--accent">
-                    <span class="material-symbols-outlined" aria-hidden="true">
-                      calendar_today
-                    </span>
+                    <span class="material-symbols-outlined" aria-hidden="true">calendar_today</span>
                   </div>
                   <div>
                     <h4 class="ov-shortcut-title">Academic Calendar</h4>
@@ -1544,7 +1531,7 @@ onUnmounted(() => {
                 </div>
                 <div class="ov-shortcut-footer">
                   <span>Create academic year</span>
-                  <span class="material-symbols-outlined ov-shortcut-arrow">
+                  <span class="material-symbols-outlined ov-shortcut-arrow" aria-hidden="true">
                     arrow_forward
                   </span>
                 </div>
@@ -1553,9 +1540,7 @@ onUnmounted(() => {
               <div v-else class="ov-shortcut-card ov-shortcut-card--unavailable" aria-disabled="true">
                 <div class="ov-shortcut-top">
                   <div class="ov-shortcut-icon ov-shortcut-icon--accent">
-                    <span class="material-symbols-outlined" aria-hidden="true">
-                      calendar_today
-                    </span>
+                    <span class="material-symbols-outlined" aria-hidden="true">calendar_today</span>
                   </div>
                   <div>
                     <h4 class="ov-shortcut-title">Academic Calendar</h4>
@@ -1570,12 +1555,30 @@ onUnmounted(() => {
               </div>
 
               <!-- Session Planning -->
-              <div class="ov-shortcut-card ov-shortcut-card--unavailable" aria-disabled="true">
+              <router-link v-if="canPlanSessions" :to="{ name: 'session-planning' }" class="ov-shortcut-card">
                 <div class="ov-shortcut-top">
                   <div class="ov-shortcut-icon ov-shortcut-icon--neutral">
-                    <span class="material-symbols-outlined" aria-hidden="true">
-                      schedule
-                    </span>
+                    <span class="material-symbols-outlined" aria-hidden="true">schedule</span>
+                  </div>
+                  <div>
+                    <h4 class="ov-shortcut-title">Session Planning</h4>
+                    <p class="ov-shortcut-desc">
+                      Management-wide weekly planning workspace
+                    </p>
+                  </div>
+                </div>
+                <div class="ov-shortcut-footer">
+                  <span>Open session planner</span>
+                  <span class="material-symbols-outlined ov-shortcut-arrow" aria-hidden="true">
+                    arrow_forward
+                  </span>
+                </div>
+              </router-link>
+
+              <div v-else class="ov-shortcut-card ov-shortcut-card--unavailable" aria-disabled="true">
+                <div class="ov-shortcut-top">
+                  <div class="ov-shortcut-icon ov-shortcut-icon--neutral">
+                    <span class="material-symbols-outlined" aria-hidden="true">schedule</span>
                   </div>
                   <div>
                     <h4 class="ov-shortcut-title">Session Planning</h4>
@@ -1590,12 +1593,10 @@ onUnmounted(() => {
               </div>
 
               <!-- Reports & Analytics -->
-              <a href="#overview-reporting" class="ov-shortcut-card">
+              <router-link v-if="canViewReports" :to="{ name: 'reports' }" class="ov-shortcut-card">
                 <div class="ov-shortcut-top">
                   <div class="ov-shortcut-icon ov-shortcut-icon--accent">
-                    <span class="material-symbols-outlined" aria-hidden="true">
-                      analytics
-                    </span>
+                    <span class="material-symbols-outlined" aria-hidden="true">analytics</span>
                   </div>
                   <div>
                     <h4 class="ov-shortcut-title">Reports &amp; Analytics</h4>
@@ -1606,19 +1607,17 @@ onUnmounted(() => {
                 </div>
                 <div class="ov-shortcut-footer">
                   <span>View overview reporting</span>
-                  <span class="material-symbols-outlined ov-shortcut-arrow">
+                  <span class="material-symbols-outlined ov-shortcut-arrow" aria-hidden="true">
                     arrow_forward
                   </span>
                 </div>
-              </a>
+              </router-link>
 
               <!-- Schools & Classes -->
-              <a href="#schools" class="ov-shortcut-card" @click.prevent="navigate('schools')">
+              <router-link :to="{ name: 'schools' }" class="ov-shortcut-card">
                 <div class="ov-shortcut-top">
                   <div class="ov-shortcut-icon ov-shortcut-icon--terra">
-                    <span class="material-symbols-outlined" aria-hidden="true">
-                      domain
-                    </span>
+                    <span class="material-symbols-outlined" aria-hidden="true">domain</span>
                   </div>
                   <div>
                     <h4 class="ov-shortcut-title">Schools &amp; Classes</h4>
@@ -1629,11 +1628,11 @@ onUnmounted(() => {
                 </div>
                 <div class="ov-shortcut-footer">
                   <span>Open school directory</span>
-                  <span class="material-symbols-outlined ov-shortcut-arrow">
+                  <span class="material-symbols-outlined ov-shortcut-arrow" aria-hidden="true">
                     arrow_forward
                   </span>
                 </div>
-              </a>
+              </router-link>
             </div>
           </section>
 

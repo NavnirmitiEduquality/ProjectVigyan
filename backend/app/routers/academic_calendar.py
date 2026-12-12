@@ -223,12 +223,20 @@ def get_calendar(
     current_user: User = Depends(require_permission("calendar.view")),
     db: Session = Depends(get_db),
 ):
-    requested_teacher_id = para_teacher_id or current_user.id
-    _can_view_teacher(
-        current_user=current_user,
-        requested_teacher_id=requested_teacher_id,
-        db=db,
-    )
+    if (
+        para_teacher_id is None
+        and get_authorized_school_ids(current_user, db) is None
+    ):
+        requested_teacher_id = None
+    else:
+        requested_teacher_id = para_teacher_id or current_user.id
+
+    if requested_teacher_id is not None:
+        _can_view_teacher(
+            current_user=current_user,
+            requested_teacher_id=requested_teacher_id,
+            db=db,
+        )
     try:
         active_year = AcademicCalendarService.get_active_academic_year(db)
         return AcademicCalendarService.get_calendar_view(
