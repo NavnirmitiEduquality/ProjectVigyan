@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
@@ -838,6 +838,45 @@ def admin_observation_report(record_id: UUID, report_file: UploadFile = File(...
 @router.post("/inspections/{record_id}/report/admin")
 def admin_inspection_report(record_id: UUID, report_file: UploadFile = File(...), reason: str = Form(...), current_user: User = Depends(require_permission("observation_report.admin_correction")), db: Session = Depends(get_db)):
     return _submit_report("inspection", record_id, current_user, db, filename=report_file.filename, content_type=report_file.content_type, data=_report_file_bytes(report_file), administrative=True, reason=reason)
+
+
+@router.get("/observations/{record_id}/photo", response_class=Response)
+def get_observation_photo(record_id: UUID, current_user: User = Depends(require_permission("classroom_observation.view")), db: Session = Depends(get_db)):
+    return _photo_response("observation", record_id, current_user, db)
+
+
+@router.get("/inspections/{record_id}/photo", response_class=Response)
+def get_inspection_photo(record_id: UUID, current_user: User = Depends(require_permission("stem_inspection.view")), db: Session = Depends(get_db)):
+    return _photo_response("inspection", record_id, current_user, db)
+
+
+def _photo_response(kind: str, record_id: UUID, current_user: User, db: Session) -> Response:
+    record = db.get(ClassroomObservation if kind == "observation" else STEMInspection, record_id)
+    if not record or not _can_view_record(record, current_user, db):
+        raise HTTPException(404, "Photo not found.")
+
+    expected_category = "CLASSROOM_OBSERVATION" if kind == "observation" else "STEM_INSPECTION"
+    photo_record = db.get(Photo, record.photo_id)
+    if (
+        photo_record is None
+        or photo_record.photo_category != expected_category
+        or photo_record.content_type != "image/jpeg"
+    ):
+        raise HTTPException(404, "Photo not found.")
+
+    try:
+        image_bytes = _service().photo_service.read_photo(photo_record.storage_key)
+    except (FileNotFoundError, OSError, ValueError) as exc:
+        raise HTTPException(404, "Photo not found.") from exc
+
+    return Response(
+        content=image_bytes,
+        media_type="image/jpeg",
+        headers={
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.get("/observations/{record_id}/report")

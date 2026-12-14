@@ -260,3 +260,81 @@ def test_planning_notifications_returns_empty_list_when_none_exist():
     db.query.return_value.filter.return_value.order_by.return_value.all.return_value = []
 
     assert router.planning_notifications(current_user, db) == []
+
+
+@pytest.mark.parametrize(
+    ("kind", "model_cls", "expected_category"),
+    [
+        ("observation", ClassroomObservation, "CLASSROOM_OBSERVATION"),
+        ("inspection", STEMInspection, "STEM_INSPECTION"),
+    ],
+)
+def test_photo_response_streams_authorized_jpeg(
+    monkeypatch, kind, model_cls, expected_category
+):
+    record_id = uuid4()
+    photo_id = uuid4()
+    current_user = Mock()
+    current_user.id = uuid4()
+
+    record = Mock(spec=model_cls)
+    record.photo_id = photo_id
+    photo = Mock()
+    photo.photo_category = expected_category
+    photo.content_type = "image/jpeg"
+    photo.storage_key = "sample-key.jpg"
+
+    db = Mock()
+    db.get.side_effect = lambda model, key: (
+        record if model is model_cls and key == record_id else photo
+    )
+    monkeypatch.setattr(router, "_can_view_record", lambda rec, user, session: True)
+
+    service = Mock()
+    service.photo_service.read_photo.return_value = b"\xff\xd8\xffjpeg"
+    monkeypatch.setattr(router, "_service", lambda: service)
+
+    response = router._photo_response(kind, record_id, current_user, db)
+
+    assert response.status_code == 200
+    assert response.media_type == "image/jpeg"
+    assert response.body == b"\xff\xd8\xffjpeg"
+    assert response.headers["cache-control"] == "private, no-store"
+    assert response.headers["x-content-type-options"] == "nosniff"
+    service.photo_service.read_photo.assert_called_once_with("sample-key.jpg")
+
+
+def test_photo_response_rejects_unauthorized_viewer(monkeypatch):
+    record_id = uuid4()
+    current_user = Mock()
+    record = Mock(spec=ClassroomObservation)
+    db = Mock()
+    db.get.return_value = record
+    monkeypatch.setattr(router, "_can_view_record", lambda rec, user, session: False)
+
+    with pytest.raises(HTTPException) as exc_info:
+        router._photo_response("observation", record_id, current_user, db)
+
+    assert exc_info.value.status_code == 404
+
+
+def test_photo_response_rejects_wrong_photo_category(monkeypatch):
+    record_id = uuid4()
+    photo_id = uuid4()
+    current_user = Mock()
+    record = Mock(spec=STEMInspection)
+    record.photo_id = photo_id
+    photo = Mock()
+    photo.photo_category = "SESSION_EVIDENCE"
+    photo.content_type = "image/jpeg"
+
+    db = Mock()
+    db.get.side_effect = lambda model, key: (
+        record if model is STEMInspection else photo
+    )
+    monkeypatch.setattr(router, "_can_view_record", lambda rec, user, session: True)
+
+    with pytest.raises(HTTPException) as exc_info:
+        router._photo_response("inspection", record_id, current_user, db)
+
+    assert exc_info.value.status_code == 404

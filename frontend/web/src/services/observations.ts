@@ -336,5 +336,18 @@ export const getObservationReport = (recordId: string) =>
 export const getInspectionReport = (recordId: string) =>
   getReport(`/inspections/${recordId}/report`)
 
+async function getPhotoBlob(path: string): Promise<Blob> {
+  const response = await send(path, {
+    headers: { Accept: 'image/jpeg' },
+  })
+  return response.blob()
+}
+
+export const downloadObservationPhoto = (recordId: string) =>
+  getPhotoBlob(`/observations/${recordId}/photo`)
+
+export const downloadInspectionPhoto = (recordId: string) =>
+  getPhotoBlob(`/inspections/${recordId}/photo`)
+
 export const listPendingReportNotifications = () =>
   request<PendingReportNotification[]>('/notifications/pending')

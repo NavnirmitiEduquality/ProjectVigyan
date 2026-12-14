@@ -16,6 +16,8 @@ import {
   createInspection,
   createParaTeacherObservation,
   createSchoolTeacherObservation,
+  downloadInspectionPhoto,
+  downloadObservationPhoto,
   getInspection,
   getInspectionReport,
   getObservation,
@@ -146,6 +148,10 @@ const reportMessage = ref('')
 const reportObjectUrl = ref('')
 const reportExternalUrl = ref('')
 const reportLoading = ref(false)
+const detailPhotoUrl = ref('')
+const detailPhotoLoading = ref(false)
+const detailPhotoError = ref('')
+let detailPhotoRequestId = 0
 
 const paraObservationTargets = computed(() =>
   observationTargets.value.filter(
@@ -552,6 +558,7 @@ function openObservationForm(): void {
   successMessage.value = ''
   observationError.value = ''
   resetReportForm()
+  clearDetailPhoto()
   selectedDetail.value = null
   observationFormOpen.value = true
 }
@@ -560,6 +567,7 @@ function openInspectionForm(): void {
   successMessage.value = ''
   inspectionError.value = ''
   resetReportForm()
+  clearDetailPhoto()
   selectedDetail.value = null
   inspectionFormOpen.value = true
 }
@@ -567,6 +575,7 @@ function openInspectionForm(): void {
 async function openObservation(recordId: string): Promise<void> {
   detailLoading.value = true
   detailError.value = ''
+  clearDetailPhoto()
   clearReport()
   resetReportForm()
   observationFormOpen.value = false
@@ -579,6 +588,7 @@ async function openObservation(recordId: string): Promise<void> {
     }
     reportMessage.value = ''
     reportError.value = ''
+    void loadDetailPhoto()
   } catch (error) {
     detailError.value = error instanceof Error
       ? error.message
@@ -591,6 +601,7 @@ async function openObservation(recordId: string): Promise<void> {
 async function openInspection(recordId: string): Promise<void> {
   detailLoading.value = true
   detailError.value = ''
+  clearDetailPhoto()
   clearReport()
   resetReportForm()
   observationFormOpen.value = false
@@ -603,6 +614,7 @@ async function openInspection(recordId: string): Promise<void> {
     }
     reportMessage.value = ''
     reportError.value = ''
+    void loadDetailPhoto()
   } catch (error) {
     detailError.value = error instanceof Error
       ? error.message
@@ -615,7 +627,48 @@ async function openInspection(recordId: string): Promise<void> {
 function closeDetails(): void {
   selectedDetail.value = null
   detailError.value = ''
+  clearDetailPhoto()
   clearReport()
+}
+
+function clearDetailPhoto(): void {
+  detailPhotoRequestId += 1
+  if (detailPhotoUrl.value) {
+    URL.revokeObjectURL(detailPhotoUrl.value)
+  }
+  detailPhotoUrl.value = ''
+  detailPhotoError.value = ''
+  detailPhotoLoading.value = false
+}
+
+async function loadDetailPhoto(): Promise<void> {
+  const selected = selectedDetail.value
+  if (!selected) return
+
+  const requestId = ++detailPhotoRequestId
+  if (detailPhotoUrl.value) {
+    URL.revokeObjectURL(detailPhotoUrl.value)
+    detailPhotoUrl.value = ''
+  }
+  detailPhotoLoading.value = true
+  detailPhotoError.value = ''
+
+  try {
+    const blob = selected.kind === 'observation'
+      ? await downloadObservationPhoto(selected.record.id)
+      : await downloadInspectionPhoto(selected.record.id)
+    if (requestId !== detailPhotoRequestId) return
+    detailPhotoUrl.value = URL.createObjectURL(blob)
+  } catch (error) {
+    if (requestId !== detailPhotoRequestId) return
+    detailPhotoError.value = error instanceof Error
+      ? error.message
+      : 'Unable to load photo evidence.'
+  } finally {
+    if (requestId === detailPhotoRequestId) {
+      detailPhotoLoading.value = false
+    }
+  }
 }
 
 function clearReport(): void {
@@ -820,6 +873,7 @@ onMounted(() => {
 onUnmounted(() => {
   resetObservationEvidence()
   resetInspectionEvidence()
+  clearDetailPhoto()
   clearReport()
 })
 </script>
@@ -1040,9 +1094,20 @@ onUnmounted(() => {
           <div><dt>Observed</dt><dd>{{ formatDate(selectedDetail.record.observed_at) }}</dd></div>
           <div><dt>Report status</dt><dd>{{ selectedDetail.record.report_status }}</dd></div>
         </dl>
-        <p class="oi-info">
-          Photo evidence is stored privately. A secure observation-photo retrieval API is not currently available, so this page does not display stored photos.
-        </p>
+        <div class="oi-photo-section">
+          <h4>Photo evidence</h4>
+          <p v-if="detailPhotoLoading" class="oi-state" role="status">Loading photo evidence…</p>
+          <p v-else-if="detailPhotoError" class="oi-error" role="alert">
+            {{ detailPhotoError }}
+            <button type="button" class="oi-link-button" @click="loadDetailPhoto">Retry</button>
+          </p>
+          <img
+            v-else-if="detailPhotoUrl"
+            class="oi-photo-preview"
+            :src="detailPhotoUrl"
+            alt="Classroom observation photo evidence"
+          >
+        </div>
         <div v-if="selectedReportCanSubmit || selectedReportCanCorrect" class="oi-report-form">
           <h4>{{ selectedReportCanCorrect ? 'Correct submitted report' : 'Submit observation report' }}</h4>
           <form @submit.prevent="submitReport">
@@ -1260,9 +1325,20 @@ onUnmounted(() => {
           <div><dt>Inspected</dt><dd>{{ formatDate(selectedDetail.record.inspected_at) }}</dd></div>
           <div><dt>Report status</dt><dd>{{ selectedDetail.record.report_status }}</dd></div>
         </dl>
-        <p class="oi-info">
-          Photo evidence is stored privately. A secure inspection-photo retrieval API is not currently available, so this page does not display stored photos.
-        </p>
+        <div class="oi-photo-section">
+          <h4>Photo evidence</h4>
+          <p v-if="detailPhotoLoading" class="oi-state" role="status">Loading photo evidence…</p>
+          <p v-else-if="detailPhotoError" class="oi-error" role="alert">
+            {{ detailPhotoError }}
+            <button type="button" class="oi-link-button" @click="loadDetailPhoto">Retry</button>
+          </p>
+          <img
+            v-else-if="detailPhotoUrl"
+            class="oi-photo-preview"
+            :src="detailPhotoUrl"
+            alt="STEM inspection photo evidence"
+          >
+        </div>
         <div v-if="selectedReportCanSubmit || selectedReportCanCorrect" class="oi-report-form">
           <h4>{{ selectedReportCanCorrect ? 'Correct submitted report' : 'Submit inspection report' }}</h4>
           <form @submit.prevent="submitReport">
@@ -1574,6 +1650,16 @@ onUnmounted(() => {
   color: var(--ov-muted, #748276);
   font-size: 12px;
   font-weight: 400;
+}
+
+.oi-photo-section {
+  display: grid;
+  gap: 8px;
+}
+
+.oi-photo-section h4 {
+  margin: 0;
+  font-size: 14px;
 }
 
 .oi-photo-preview {

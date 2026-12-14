@@ -786,6 +786,7 @@ async function loadSessionEvidence(
 
         if (result) {
             const photo = await downloadSessionEvidencePhoto(session.id)
+            if (selectedSession.value?.id !== session.id) return
             evidencePhotoUrl.value = URL.createObjectURL(photo)
         }
     } catch (reason) {
@@ -1102,15 +1103,25 @@ async function openSessionDetails(session: SessionPlanTeachingSession): Promise<
         feedbackRemarks.value = selectedSession.value.remarks ?? ''
         feedbackError.value = ''
         feedbackMessage.value = ''
-        if (selectedSession.value.status === 'IN_PROGRESS') {
-            await Promise.all([
+        if (
+            selectedSession.value.status === 'IN_PROGRESS'
+            || selectedSession.value.status === 'COMPLETED'
+        ) {
+            const tasks: Promise<void>[] = [
                 loadAttendance(selectedSession.value),
                 loadEngagement(selectedSession.value),
                 loadTopicProgress(selectedSession.value),
-                loadTlmCatalogue(),
                 loadSessionTlms(selectedSession.value),
                 loadSessionEvidence(selectedSession.value),
-            ])
+            ]
+            if (selectedSession.value.status === 'IN_PROGRESS') {
+                tasks.push(loadTlmCatalogue())
+            } else {
+                tlmCatalogue.value = []
+                tlmCatalogueError.value = ''
+                selectedTlmId.value = ''
+            }
+            await Promise.all(tasks)
         } else {
             attendanceStudents.value = []
             attendanceValues.value = {}
@@ -1455,7 +1466,7 @@ watch(
                             </div>
                         </div>
 
-                        <div v-if="selectedSession.status === 'IN_PROGRESS'" class="attendance-section">
+                        <div v-if="selectedSession.status === 'IN_PROGRESS' || selectedSession.status === 'COMPLETED'" class="attendance-section">
                             <div class="attendance-header">
                                 <h4>Student Attendance</h4>
                                 <span v-if="attendanceStudents.length">
@@ -1498,7 +1509,7 @@ watch(
                                                 <td>{{ student.full_name }}</td>
                                                 <td>
                                                     <select v-model="attendanceValues[student.id]"
-                                                        :disabled="!canCreateAttendance || attendanceSaving"
+                                                        :disabled="selectedSession.status !== 'IN_PROGRESS' || !canCreateAttendance || attendanceSaving"
                                                         aria-label="Attendance status">
                                                         <option value="">Select</option>
                                                         <option value="PRESENT">Present</option>
@@ -1514,11 +1525,11 @@ watch(
                                     No active students were found for this class.
                                 </p>
 
-                                <p v-if="!canCreateAttendance" class="detail-hint">
+                                <p v-if="selectedSession.status === 'IN_PROGRESS' && !canCreateAttendance" class="detail-hint">
                                     You do not have permission to record attendance.
                                 </p>
 
-                                <div class="attendance-actions">
+                                <div v-if="selectedSession.status === 'IN_PROGRESS'" class="attendance-actions">
                                     <span v-if="attendanceStudents.length && !attendanceComplete" class="detail-hint">
                                         Please mark all {{ attendanceStudents.length }} active students.
                                     </span>
@@ -1531,7 +1542,7 @@ watch(
                                 </div>
                             </template>
                         </div>
-                        <div v-if="selectedSession.status === 'IN_PROGRESS'" class="attendance-section">
+                        <div v-if="selectedSession.status === 'IN_PROGRESS' || selectedSession.status === 'COMPLETED'" class="attendance-section">
                             <div class="attendance-header">
                                 <h4>Student Engagement</h4>
                                 <span v-if="engagementRecord">Score saved</span>
@@ -1549,7 +1560,7 @@ watch(
                                 <div class="filter-field">
                                     <label for="engagement-score">Engagement score (1–10)</label>
                                     <select id="engagement-score" v-model.number="engagementScore"
-                                        :disabled="!canSaveEngagement || engagementSaving">
+                                        :disabled="selectedSession.status !== 'IN_PROGRESS' || !canSaveEngagement || engagementSaving">
                                         <option :value="null">Select score</option>
                                         <option v-for="score in 10" :key="score" :value="score">
                                             {{ score }}
@@ -1561,12 +1572,12 @@ watch(
                                     {{ engagementMessage }}
                                 </p>
 
-                                <p v-if="!canSaveEngagement" class="detail-hint">
+                                <p v-if="selectedSession.status === 'IN_PROGRESS' && !canSaveEngagement" class="detail-hint">
                                     You do not have permission to {{ engagementRecord ? 'update' : 'create' }} this
                                     engagement score.
                                 </p>
 
-                                <div class="attendance-actions">
+                                <div v-if="selectedSession.status === 'IN_PROGRESS'" class="attendance-actions">
                                     <button v-if="canSaveEngagement" type="button" class="primary-button"
                                         :disabled="engagementScore === null || engagementSaving || engagementLoading"
                                         @click="saveEngagement">
@@ -1575,7 +1586,7 @@ watch(
                                 </div>
                             </template>
                         </div>
-                        <div v-if="selectedSession.status === 'IN_PROGRESS'" class="attendance-section">
+                        <div v-if="selectedSession.status === 'IN_PROGRESS' || selectedSession.status === 'COMPLETED'" class="attendance-section">
                             <div class="attendance-header">
                                 <h4>Planned-topic Progress</h4>
                                 <span v-if="topicProgress?.progress_status">
@@ -1594,7 +1605,7 @@ watch(
                                 <div class="filter-field">
                                     <label for="topic-progress-status">Progress</label>
                                     <select id="topic-progress-status" v-model="topicProgressStatus"
-                                        :disabled="!canUpdateSessions || topicProgressSaving">
+                                        :disabled="selectedSession.status !== 'IN_PROGRESS' || !canUpdateSessions || topicProgressSaving">
                                         <option value="IN_PROGRESS">In progress</option>
                                         <option value="COMPLETED">Completed</option>
                                     </select>
@@ -1603,15 +1614,15 @@ watch(
                                     <label for="topic-progress-notes">Notes (optional)</label>
                                     <textarea id="topic-progress-notes" v-model="topicProgressNotes" rows="2"
                                         maxlength="2000"
-                                        :disabled="!canUpdateSessions || topicProgressSaving"></textarea>
+                                        :disabled="selectedSession.status !== 'IN_PROGRESS' || !canUpdateSessions || topicProgressSaving"></textarea>
                                 </div>
                                 <p v-if="topicProgressMessage" class="success-message" role="status">
                                     {{ topicProgressMessage }}
                                 </p>
-                                <p v-if="!canUpdateSessions" class="detail-hint">
+                                <p v-if="selectedSession.status === 'IN_PROGRESS' && !canUpdateSessions" class="detail-hint">
                                     You do not have permission to update planned-topic progress.
                                 </p>
-                                <div v-else class="attendance-actions">
+                                <div v-else-if="selectedSession.status === 'IN_PROGRESS'" class="attendance-actions">
                                     <button type="button" class="primary-button"
                                         :disabled="topicProgressSaving || topicProgressLoading"
                                         @click="saveTopicProgress">
@@ -1624,7 +1635,7 @@ watch(
                             </p>
                         </div>
                         <!-- Teaching-Learning Materials -->
-                        <div v-if="selectedSession.status === 'IN_PROGRESS'" class="attendance-section">
+                        <div v-if="selectedSession.status === 'IN_PROGRESS' || selectedSession.status === 'COMPLETED'" class="attendance-section">
                             <div class="attendance-header">
                                 <h4>Teaching-Learning Materials (TLM)</h4>
                                 <span v-if="canViewSessionTlms">
@@ -1668,10 +1679,10 @@ watch(
                                                         @click="viewTlmPhoto(item)">
                                                         {{ tlmPhotoLoadingId === item.id ? 'Loading photo…' : 'View photo' }}
                                                     </button>
-                                                    <button v-if="canUpdateSessionTlm" type="button"
+                                                    <button v-if="selectedSession.status === 'IN_PROGRESS' && canUpdateSessionTlm" type="button"
                                                         class="secondary-button" :disabled="editingTlmSaving"
                                                         @click="editSessionTlm(item)">Edit</button>
-                                                    <button v-if="canDeleteSessionTlm" type="button"
+                                                    <button v-if="selectedSession.status === 'IN_PROGRESS' && canDeleteSessionTlm" type="button"
                                                         class="secondary-button" :disabled="deletingTlmId === item.id"
                                                         @click="removeSessionTlm(item)">
                                                         {{ deletingTlmId === item.id ? 'Deleting…' : 'Delete' }}
@@ -1693,7 +1704,7 @@ watch(
                                     </button>
                                 </div>
 
-                                <form v-if="editingTlmId" class="session-tlm-editor"
+                                <form v-if="selectedSession.status === 'IN_PROGRESS' && editingTlmId" class="session-tlm-editor"
                                     @submit.prevent="saveSessionTlmEdit">
                                     <h5>Edit TLM usage</h5>
                                     <label for="edit-session-tlm">TLM</label>
@@ -1741,7 +1752,7 @@ watch(
                             </p>
 
                             <!-- Add TLM usage -->
-                            <template v-if="canViewTlmCatalogue && canCreateSessionTlm">
+                            <template v-if="selectedSession.status === 'IN_PROGRESS' && canViewTlmCatalogue && canCreateSessionTlm">
                                 <div class="filter-field">
                                     <label for="session-tlm">TLM</label>
                                     <select id="session-tlm" v-model="selectedTlmId"
@@ -1799,17 +1810,17 @@ watch(
                                 </div>
                             </template>
 
-                            <p v-else-if="!canCreateSessionTlm" class="detail-hint">
+                            <p v-else-if="selectedSession.status === 'IN_PROGRESS' && !canCreateSessionTlm" class="detail-hint">
                                 You do not have permission to record TLM usage.
                             </p>
 
-                            <p v-else-if="!canViewTlmCatalogue" class="detail-hint">
+                            <p v-else-if="selectedSession.status === 'IN_PROGRESS' && !canViewTlmCatalogue" class="detail-hint">
                                 You do not have permission to view the TLM catalogue.
                             </p>
                         </div>
 
                         <!-- Session Evidence -->
-                        <div v-if="selectedSession.status === 'IN_PROGRESS'" class="attendance-section">
+                        <div v-if="selectedSession.status === 'IN_PROGRESS' || selectedSession.status === 'COMPLETED'" class="attendance-section">
                             <div class="attendance-header">
                                 <h4>Session Evidence</h4>
                                 <span v-if="evidenceRecord">Photo recorded</span>
@@ -1828,11 +1839,17 @@ watch(
                                 <img :src="evidencePhotoUrl" alt="Session evidence photograph"
                                     class="session-evidence-preview-image" />
                             </div>
+                            <p v-else-if="selectedSession.status === 'COMPLETED' && !evidenceLoading && !evidenceError"
+                                class="message-panel">
+                                No session evidence photo was recorded.
+                            </p>
 
                             <!-- Upload or retake photograph -->
                             <template v-if="
-                                (evidenceRecord && canUpdateSessionEvidence)
-                                || (!evidenceRecord && canCreateSessionEvidence)
+                                selectedSession.status === 'IN_PROGRESS' && (
+                                    (evidenceRecord && canUpdateSessionEvidence)
+                                    || (!evidenceRecord && canCreateSessionEvidence)
+                                )
                             ">
                                 <div class="filter-field">
                                     <label for="session-evidence-photo">
@@ -1870,12 +1887,12 @@ watch(
                                 </div>
                             </template>
 
-                            <p v-else-if="!evidenceRecord && !canCreateSessionEvidence" class="detail-hint">
+                            <p v-else-if="selectedSession.status === 'IN_PROGRESS' && !evidenceRecord && !canCreateSessionEvidence" class="detail-hint">
                                 You do not have permission to record session evidence.
                             </p>
 
                             <!-- Delete existing evidence -->
-                            <div v-if="evidenceRecord && canDeleteSessionEvidence" class="attendance-actions">
+                            <div v-if="selectedSession.status === 'IN_PROGRESS' && evidenceRecord && canDeleteSessionEvidence" class="attendance-actions">
                                 <button type="button" class="secondary-button"
                                     :disabled="evidenceDeleting || evidenceSaving" @click="removeSessionEvidence">
                                     {{ evidenceDeleting ? 'Deleting…' : 'Delete Evidence' }}
