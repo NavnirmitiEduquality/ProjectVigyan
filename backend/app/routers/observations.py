@@ -93,6 +93,7 @@ class RecordResponse(BaseModel):
     class_division_id: UUID | None
     topic: str | None
     observed_at: datetime | None = None
+    session_plan_item_id: UUID | None = None
     inspected_at: datetime | None = None
     report_status: str
 
@@ -473,6 +474,7 @@ def create_para_observation(
             class_division_id=record.class_division_id,
             topic=record.topic,
             observed_at=record.observed_at,
+            session_plan_item_id=record.session_plan_item_id,
             report_status=record.report.status,
         )
 
@@ -499,6 +501,7 @@ def create_para_observation(
 @router.post("/observations/school-teacher", response_model=RecordResponse, status_code=201)
 def create_school_teacher_observation(
     school_teacher_id: UUID = Form(...),
+    session_plan_item_id: UUID | None = Form(None),
     class_level: int = Form(...),
     class_division_id: UUID = Form(...),
     subject: str = Form(...),
@@ -527,6 +530,7 @@ def create_school_teacher_observation(
             subject=subject,
             topic=topic,
             photo=_photo_input(photo, captured_at, latitude, longitude),
+            session_plan_item_id=session_plan_item_id,
         )
         record = operation.record
         db.commit()
@@ -719,7 +723,7 @@ def get_inspection(record_id: UUID, current_user: User = Depends(require_permiss
 
 
 def _observation_response(record: ClassroomObservation) -> RecordResponse:
-    return RecordResponse(id=record.id, school_id=record.school_id, class_division_id=record.class_division_id, topic=record.topic, observed_at=record.observed_at, report_status=record.report.status)
+    return RecordResponse(id=record.id, school_id=record.school_id, class_division_id=record.class_division_id, topic=record.topic, observed_at=record.observed_at, session_plan_item_id=record.session_plan_item_id, report_status=record.report.status)
 
 
 def _inspection_response(record: STEMInspection) -> RecordResponse:

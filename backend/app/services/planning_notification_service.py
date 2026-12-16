@@ -17,7 +17,12 @@ from app.models import (
     UserAssignment,
     UserRole,
 )
-from app.services.academic_calendar.service import AcademicCalendarService
+from app.services.session_plan.compliance import (
+    WEEKLY_ACTIVITY_LABELS,
+    WEEKLY_ACTIVITY_MINIMUMS,
+    weekly_activity_counts,
+    weekly_activity_minimums_met,
+)
 
 
 class PlanningNotificationService:
@@ -193,10 +198,16 @@ class PlanningNotificationService:
             for week in weeks
         }
 
-        minimum_required = AcademicCalendarService.MINIMUM_WEEKLY_SESSIONS
-
         for teacher_id in teacher_ids:
             week = week_by_teacher.get(teacher_id)
+            activity_counts = (
+                weekly_activity_counts(db, week.id)
+                if week is not None
+                else {
+                    activity_type: 0
+                    for activity_type in WEEKLY_ACTIVITY_MINIMUMS
+                }
+            )
             planned_count = (
                 db.query(func.count(SessionPlanItem.id))
                 .filter(
@@ -222,7 +233,7 @@ class PlanningNotificationService:
                     created_or_updated.append(notification)
 
 
-            if planned_count >= minimum_required:
+            if weekly_activity_minimums_met(activity_counts):
                 # Preserve the notification record, but stop presenting the
                 # former shortfall as unread/current.
                 for notification in existing_notifications:
@@ -231,10 +242,15 @@ class PlanningNotificationService:
                         created_or_updated.append(notification)
                 continue
 
+            breakdown = ", ".join(
+                f"{WEEKLY_ACTIVITY_LABELS[activity_type]} "
+                f"{activity_counts[activity_type]}/{minimum}"
+                for activity_type, minimum in WEEKLY_ACTIVITY_MINIMUMS.items()
+            )
             message = (
                 f"Para Teacher {teacher_id} has {planned_count} planned "
-                f"sessions for the week starting {week_start_date}; at least "
-                f"{minimum_required} are required."
+                f"activities for the week starting {week_start_date}. "
+                f"Weekly minimums: {breakdown}."
             )
 
             for recipient_id in recipients:

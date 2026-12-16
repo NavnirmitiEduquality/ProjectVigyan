@@ -524,6 +524,13 @@ function sessionStatusLabel(session: CalendarSession): string {
     return 'Planned'
 }
 
+function activityTypeLabel(activityType: CalendarSession['activity_type']): string {
+    if (activityType === 'CLASSROOM') return 'Classroom session'
+    if (activityType === 'STEM_LAB') return 'STEM lab session'
+    if (activityType === 'OBSERVATION') return 'School teacher observation'
+    return 'Unclassified'
+}
+
 function selectDay(key: string) {
     selectedDate.value = key
     selectedSession.value = null
@@ -1010,6 +1017,8 @@ onMounted(() => {
                         <p class="calendar-eyebrow">SESSION DETAILS</p>
                         <h3>{{ sessionStatusLabel(selectedSession) }}</h3>
                         <dl>
+                            <dt>Activity type</dt>
+                            <dd>{{ activityTypeLabel(selectedSession.activity_type) }}</dd>
                             <dt>Date</dt>
                             <dd>{{ selectedDate }}</dd>
                             <dt>Time</dt>
@@ -1135,6 +1144,11 @@ onMounted(() => {
                                 <strong :class="{ 'is-met': result.minimum_met }">
                                     {{ result.planned_session_count }} / {{ result.minimum_required }}
                                 </strong>
+                                <small>
+                                    Classroom {{ result.classroom_session_count }}/6 ·
+                                    STEM lab {{ result.stem_lab_session_count }}/6 ·
+                                    Observations {{ result.observation_session_count }}/3
+                                </small>
                             </li>
                         </ul>
                     </section>

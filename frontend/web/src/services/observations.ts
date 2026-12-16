@@ -10,6 +10,7 @@ export interface ObservationRecord {
   class_division_id: string | null
   topic: string | null
   observed_at: string | null
+  session_plan_item_id: string | null
   report_status: string
 }
 
@@ -224,11 +225,15 @@ export const createSchoolTeacherObservation = (
   subject: string,
   topic: string,
   evidence: PhotoEvidenceInput,
+  sessionPlanItemId?: string,
 ) =>
   request<ObservationRecord>('/observations/school-teacher', {
     method: 'POST',
     body: photoEvidenceForm({
       school_teacher_id: schoolTeacherId,
+      ...(sessionPlanItemId
+        ? { session_plan_item_id: sessionPlanItemId }
+        : {}),
       class_level: String(classLevel),
       class_division_id: classDivisionId,
       subject,

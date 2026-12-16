@@ -135,13 +135,6 @@ const emit = defineEmits<{
           <span class="ov-sidebar-label ov-nav-label">Assessments</span>
           <span class="ov-nav-tooltip" aria-hidden="true">Assessments</span>
         </a>
-        <a v-if="props.canViewReports" href="#reports"
-          @click.prevent="emit('navigate', 'reports'); emit('close-drawer')" class="ov-nav-item"
-          :class="{ 'ov-nav-item--active': activeSection === 'reports' }" title="Reports &amp; Analytics">
-          <span class="material-symbols-outlined ov-nav-icon" aria-hidden="true">monitoring</span>
-          <span class="ov-sidebar-label ov-nav-label">Reports &amp; Analytics</span>
-          <span class="ov-nav-tooltip" aria-hidden="true">Reports &amp; Analytics</span>
-        </a>
         <a v-if="props.canViewObservations || props.canViewInspections" href="#observations-inspections"
           @click.prevent="emit('navigate', 'observations-inspections'); emit('close-drawer')" class="ov-nav-item"
           :class="{ 'ov-nav-item--active': activeSection === 'observations-inspections' }"
@@ -149,6 +142,13 @@ const emit = defineEmits<{
           <span class="material-symbols-outlined ov-nav-icon" aria-hidden="true">visibility</span>
           <span class="ov-sidebar-label ov-nav-label">Observations &amp; Inspections</span>
           <span class="ov-nav-tooltip" aria-hidden="true">Observations &amp; Inspections</span>
+        </a>
+        <a v-if="props.canViewReports" href="#reports"
+          @click.prevent="emit('navigate', 'reports'); emit('close-drawer')" class="ov-nav-item"
+          :class="{ 'ov-nav-item--active': activeSection === 'reports' }" title="Reports &amp; Analytics">
+          <span class="material-symbols-outlined ov-nav-icon" aria-hidden="true">monitoring</span>
+          <span class="ov-sidebar-label ov-nav-label">Reports &amp; Analytics</span>
+          <span class="ov-nav-tooltip" aria-hidden="true">Reports &amp; Analytics</span>
         </a>
         <a v-if="props.canViewAdministration" href="#administration"
           @click.prevent="emit('navigate', 'administration'); emit('close-drawer')" class="ov-nav-item"

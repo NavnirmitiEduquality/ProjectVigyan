@@ -16,6 +16,8 @@ from app.models import (
     SessionPlanContent,
     SessionPlanItem,
     SessionPlanWeek,
+    SchoolTeacher,
+    SchoolTeacherSubject,
     TeachingSession,
     User,
     UserAssignment,
@@ -90,6 +92,22 @@ def session_plan_api_test_environment():
 
             school_ids.append(school.id)
 
+            school_teacher = SchoolTeacher(
+                full_name=f"Session Plan Observation Target {code}",
+                school_id=school.id,
+                status="ACTIVE",
+                data_origin="TEST",
+            )
+            db.add(school_teacher)
+            db.flush()
+            db.add(
+                SchoolTeacherSubject(
+                    school_teacher_id=school_teacher.id,
+                    subject="SCIENCE",
+                    is_active=True,
+                )
+            )
+
             for division_name in ["A", "B", "C"]:
                 db.add(
                     ClassDivision(
@@ -157,6 +175,17 @@ def session_plan_api_test_environment():
     cleanup_db = SessionLocal()
 
     try:
+        cleanup_db.query(SchoolTeacherSubject).filter(
+            SchoolTeacherSubject.school_teacher_id.in_(
+                cleanup_db.query(SchoolTeacher.id).filter(
+                    SchoolTeacher.school_id.in_(school_ids)
+                )
+            )
+        ).delete(synchronize_session=False)
+        cleanup_db.query(SchoolTeacher).filter(
+            SchoolTeacher.school_id.in_(school_ids)
+        ).delete(synchronize_session=False)
+
         cleanup_db.query(UserAssignment).filter(
             UserAssignment.user_id.in_(teacher_ids)
         ).delete(synchronize_session=False)
@@ -381,7 +410,7 @@ def create_plan_items(
     *,
     para_teacher_id: UUID,
     school_id: UUID,
-    item_count: int = 6,
+    item_count: int = 15,
     add_content: bool = True,
 ) -> tuple[UUID, list[UUID]]:
     """
@@ -421,17 +450,40 @@ def create_plan_items(
             data_origin="TEST",
         )
 
+        observation_target = (
+            db.query(SchoolTeacher)
+            .filter(
+                SchoolTeacher.school_id == school_id,
+                SchoolTeacher.status == "ACTIVE",
+            )
+            .first()
+        )
+
         items = []
 
         for index in range(item_count):
             division = divisions[index % len(divisions)]
+            activity_type = (
+                "CLASSROOM"
+                if index < 6
+                else "STEM_LAB"
+                if index < 12
+                else "OBSERVATION"
+            )
 
             item = service.create_item(
                 db,
                 para_teacher_id=para_teacher_id,
                 session_plan_week_id=week.id,
                 class_division_id=division.id,
-                planned_date=week_start + timedelta(days=index),
+                activity_type=activity_type,
+                school_teacher_id=(
+                    observation_target.id
+                    if activity_type == "OBSERVATION"
+                    and observation_target is not None
+                    else None
+                ),
+                planned_date=week_start + timedelta(days=index // 3),
                 sequence_no=index + 1,
                 planned_start_time=time(9, 0),
                 planned_end_time=time(9, 45),
@@ -544,7 +596,7 @@ def test_create_teaching_session_from_valid_plan_item():
     _, item_ids = create_plan_items(
         para_teacher_id=user_id,
         school_id=UUID(class_division["school_id"]),
-        item_count=6,
+        item_count=15,
         add_content=True,
     )
 
@@ -585,7 +637,7 @@ def test_create_teaching_session_from_plan_persists_exactly_one_link():
     _, item_ids = create_plan_items(
         para_teacher_id=user_id,
         school_id=UUID(class_division["school_id"]),
-        item_count=6,
+        item_count=15,
         add_content=True,
     )
 
@@ -635,7 +687,7 @@ def test_duplicate_session_plan_link_returns_conflict():
     _, item_ids = create_plan_items(
         para_teacher_id=user_id,
         school_id=UUID(class_division["school_id"]),
-        item_count=6,
+        item_count=15,
         add_content=True,
     )
 
@@ -693,7 +745,7 @@ def test_teaching_session_link_requires_lesson_plan_content():
     _, item_ids = create_plan_items(
         para_teacher_id=user_id,
         school_id=UUID(class_division["school_id"]),
-        item_count=6,
+        item_count=15,
         add_content=False,
     )
 
@@ -731,7 +783,7 @@ def test_teaching_session_link_requires_lesson_plan_content():
 # ----------------------------------------------------------------------
 
 
-def test_teaching_session_link_requires_six_weekly_items():
+def test_teaching_session_link_requires_weekly_activity_minimums():
     token = login(PT001_EMAIL)
 
     user_id = get_user_id_by_email(PT001_EMAIL)
@@ -752,7 +804,7 @@ def test_teaching_session_link_requires_six_weekly_items():
     )
 
     assert response.status_code == 409
-    assert "6" in response.json()["detail"]
+    assert "Classroom" in response.json()["detail"]
 
 
 # ----------------------------------------------------------------------
@@ -771,7 +823,7 @@ def test_para_teacher_cannot_link_plan_item_from_another_school():
     _, item_ids = create_plan_items(
         para_teacher_id=pt002_user_id,
         school_id=UUID(pt002_division["school_id"]),
-        item_count=6,
+        item_count=15,
         add_content=True,
     )
 
@@ -817,7 +869,7 @@ def test_plan_link_does_not_accept_client_supplied_session_values():
     _, item_ids = create_plan_items(
         para_teacher_id=user_id,
         school_id=UUID(class_division["school_id"]),
-        item_count=6,
+        item_count=15,
         add_content=True,
     )
 

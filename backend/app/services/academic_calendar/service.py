@@ -13,6 +13,11 @@ from app.models import (
     SessionPlanWeek,
     TeachingSession,
 )
+from app.services.session_plan.compliance import (
+    WEEKLY_ACTIVITY_MINIMUMS,
+    weekly_activity_counts,
+    weekly_activity_minimums_met,
+)
 
 
 class AcademicCalendarError(Exception):
@@ -44,6 +49,8 @@ class CalendarSessionDTO:
     session_plan_item_id: UUID
     para_teacher_id: UUID
     class_division_id: UUID
+    activity_type: str | None
+    school_teacher_id: UUID | None
     planned_start_time: time | None
     planned_end_time: time | None
     sequence_no: int
@@ -69,10 +76,13 @@ class PlanningComplianceDTO:
     planned_session_count: int
     minimum_required: int
     minimum_met: bool
+    classroom_session_count: int
+    stem_lab_session_count: int
+    observation_session_count: int
 
 
 class AcademicCalendarService:
-    MINIMUM_WEEKLY_SESSIONS = 6
+    MINIMUM_WEEKLY_SESSIONS = sum(WEEKLY_ACTIVITY_MINIMUMS.values())
 
     @staticmethod
     def get_active_academic_year(db: Session) -> AcademicYear:
@@ -434,6 +444,8 @@ class AcademicCalendarService:
             session_plan_item_id=item.id,
             para_teacher_id=week.para_teacher_id,
             class_division_id=item.class_division_id,
+            activity_type=item.activity_type,
+            school_teacher_id=item.school_teacher_id,
             planned_start_time=item.planned_start_time,
             planned_end_time=item.planned_end_time,
             sequence_no=item.sequence_no,
@@ -458,20 +470,24 @@ class AcademicCalendarService:
             .filter(SessionPlanWeek.week_start_date == week_start_date)
             .all()
         )
-        counts = {
-            week.id: db.query(SessionPlanItem)
-            .filter(SessionPlanItem.session_plan_week_id == week.id)
-            .count()
-            for week in weeks
-        }
-        return [
-            PlanningComplianceDTO(
-                para_teacher_id=week.para_teacher_id,
-                week_start_date=week_start_date,
-                planned_session_count=counts[week.id],
-                minimum_required=AcademicCalendarService.MINIMUM_WEEKLY_SESSIONS,
-                minimum_met=counts[week.id]
-                >= AcademicCalendarService.MINIMUM_WEEKLY_SESSIONS,
+        results = []
+        for week in weeks:
+            activity_counts = weekly_activity_counts(db, week.id)
+            planned_count = (
+                db.query(SessionPlanItem)
+                .filter(SessionPlanItem.session_plan_week_id == week.id)
+                .count()
             )
-            for week in weeks
-        ]
+            results.append(
+                PlanningComplianceDTO(
+                    para_teacher_id=week.para_teacher_id,
+                    week_start_date=week_start_date,
+                    planned_session_count=planned_count,
+                    minimum_required=AcademicCalendarService.MINIMUM_WEEKLY_SESSIONS,
+                    minimum_met=weekly_activity_minimums_met(activity_counts),
+                    classroom_session_count=activity_counts["CLASSROOM"],
+                    stem_lab_session_count=activity_counts["STEM_LAB"],
+                    observation_session_count=activity_counts["OBSERVATION"],
+                )
+            )
+        return results

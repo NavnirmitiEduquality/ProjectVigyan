@@ -568,6 +568,10 @@ def test_project_wide_user_can_view_planning_compliance(calendar_setup):
     ]
     assert matching
     assert matching[0]["planned_session_count"] == 1
+    assert matching[0]["minimum_required"] == 15
+    assert matching[0]["classroom_session_count"] == 0
+    assert matching[0]["stem_lab_session_count"] == 0
+    assert matching[0]["observation_session_count"] == 0
     assert matching[0]["minimum_met"] is False
 
 

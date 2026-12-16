@@ -45,6 +45,8 @@ class CalendarSessionResponse(BaseModel):
     session_plan_item_id: UUID
     para_teacher_id: UUID
     class_division_id: UUID
+    activity_type: str | None
+    school_teacher_id: UUID | None
     planned_start_time: time | None
     planned_end_time: time | None
     sequence_no: int
@@ -144,6 +146,9 @@ class PlanningComplianceResponse(BaseModel):
     planned_session_count: int
     minimum_required: int
     minimum_met: bool
+    classroom_session_count: int
+    stem_lab_session_count: int
+    observation_session_count: int
 
 
 def _raise_calendar_http_error(exc: Exception) -> None:

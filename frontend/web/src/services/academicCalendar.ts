@@ -137,6 +137,8 @@ export interface CalendarSession {
   session_plan_item_id: string
   para_teacher_id: string
   class_division_id: string
+  activity_type: 'CLASSROOM' | 'STEM_LAB' | 'OBSERVATION' | null
+  school_teacher_id: string | null
   planned_start_time: string | null
   planned_end_time: string | null
   sequence_no: number
@@ -166,6 +168,9 @@ export interface PlanningCompliance {
   planned_session_count: number
   minimum_required: number
   minimum_met: boolean
+  classroom_session_count: number
+  stem_lab_session_count: number
+  observation_session_count: number
 }
 
 export interface RescheduleCalendarSessionInput {

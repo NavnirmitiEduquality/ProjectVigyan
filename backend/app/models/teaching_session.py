@@ -191,6 +191,14 @@ class TeachingSession(Base):
         back_populates="teaching_session",
     )
 
+    @property
+    def activity_type(self) -> str | None:
+        return (
+            self.session_plan_item.activity_type
+            if self.session_plan_item is not None
+            else None
+        )
+
     topic_progress = relationship(
         "SessionTopicProgress",
         back_populates="teaching_session",

@@ -66,6 +66,12 @@ class ClassroomObservation(Base):
     target_para_teacher_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=True, index=True)
     school_teacher_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("school_teachers.id", ondelete="RESTRICT"), nullable=True, index=True)
     class_division_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("class_divisions.id", ondelete="RESTRICT"), nullable=False)
+    session_plan_item_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("session_plan_items.id", ondelete="RESTRICT"),
+        nullable=True,
+        unique=True,
+        index=True,
+    )
     subject: Mapped[str] = mapped_column(String(30), nullable=False)
     topic: Mapped[str] = mapped_column(String(500), nullable=False)
     photo_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("photos.id", ondelete="RESTRICT"), nullable=False, unique=True)
@@ -75,8 +81,14 @@ class ClassroomObservation(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now())
 
     report = relationship("ClassroomObservationReport", back_populates="observation", uselist=False, cascade="all, delete-orphan")
+    session_plan_item = relationship(
+        "SessionPlanItem",
+        back_populates="classroom_observation",
+        foreign_keys=[session_plan_item_id],
+    )
     __table_args__ = (
         CheckConstraint("(target_para_teacher_id IS NOT NULL AND school_teacher_id IS NULL) OR (target_para_teacher_id IS NULL AND school_teacher_id IS NOT NULL)", name="ck_observation_one_target"),
+        CheckConstraint("session_plan_item_id IS NULL OR school_teacher_id IS NOT NULL", name="ck_observation_plan_item_school_teacher"),
         CheckConstraint("(target_para_teacher_id IS NOT NULL AND subject = 'SCIENCE') OR (target_para_teacher_id IS NULL AND subject IN ('SCIENCE', 'EVS'))", name="ck_observation_subject"),
         CheckConstraint("data_origin IN ('PRODUCTION', 'DEMO', 'TEST')", name="ck_observation_data_origin"),
     )

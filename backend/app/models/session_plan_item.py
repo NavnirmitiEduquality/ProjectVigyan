@@ -45,6 +45,20 @@ class SessionPlanItem(Base):
         index=True,
     )
 
+    activity_type: Mapped[str | None] = mapped_column(
+        String(30),
+        nullable=True,
+    )
+
+    school_teacher_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey(
+            "school_teachers.id",
+            ondelete="RESTRICT",
+        ),
+        nullable=True,
+        index=True,
+    )
+
     topic_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey(
             "topics.id",
@@ -107,6 +121,19 @@ class SessionPlanItem(Base):
             name="ck_session_plan_item_sequence_positive",
         ),
         CheckConstraint(
+            "activity_type IS NULL OR activity_type IN "
+            "('CLASSROOM', 'STEM_LAB', 'OBSERVATION')",
+            name="ck_session_plan_item_activity_type",
+        ),
+        CheckConstraint(
+            "(activity_type IS NULL AND school_teacher_id IS NULL) "
+            "OR (activity_type = 'OBSERVATION' "
+            "AND school_teacher_id IS NOT NULL) "
+            "OR (activity_type IN ('CLASSROOM', 'STEM_LAB') "
+            "AND school_teacher_id IS NULL)",
+            name="ck_session_plan_item_observation_target",
+        ),
+        CheckConstraint(
             "(planned_start_time IS NULL "
             "AND planned_end_time IS NULL) "
             "OR "
@@ -131,6 +158,8 @@ class SessionPlanItem(Base):
         back_populates="session_plan_items",
     )
 
+    school_teacher = relationship("SchoolTeacher")
+
     content = relationship(
         "SessionPlanContent",
         back_populates="session_plan_item",
@@ -144,3 +173,18 @@ class SessionPlanItem(Base):
         back_populates="session_plan_item",
         uselist=False,
     )
+
+    classroom_observation = relationship(
+        "ClassroomObservation",
+        back_populates="session_plan_item",
+        uselist=False,
+        foreign_keys="ClassroomObservation.session_plan_item_id",
+    )
+
+    @property
+    def observation_id(self) -> uuid.UUID | None:
+        return (
+            self.classroom_observation.id
+            if self.classroom_observation is not None
+            else None
+        )

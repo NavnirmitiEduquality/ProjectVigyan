@@ -1,4 +1,5 @@
 from datetime import date, time, datetime, timezone
+from typing import Literal
 from uuid import UUID
 from typing import Literal
 
@@ -51,6 +52,7 @@ class TeachingSessionResponse(BaseModel):
     class_division_id: UUID
     para_teacher_id: UUID
     session_plan_item_id: UUID | None
+    activity_type: str | None
     session_date: date
     planned_start_time: time | None
     planned_end_time: time | None
@@ -178,6 +180,7 @@ def list_teaching_sessions(
     status_filter: str | None = None,
     session_date: date | None = None,
     class_division_id: UUID | None = None,
+    activity_type_filter: Literal["CLASSROOM", "STEM_LAB"] | None = None,
     current_user: User = Depends(
         require_permission("session.view")
     ),
@@ -199,6 +202,7 @@ def list_teaching_sessions(
 
     query = (
         db.query(TeachingSession)
+        .options(joinedload(TeachingSession.session_plan_item))
         .join(
             ClassDivision,
             TeachingSession.class_division_id
@@ -234,6 +238,15 @@ def list_teaching_sessions(
             == class_division_id
         )
 
+    if activity_type_filter is not None:
+        query = query.join(
+            SessionPlanItem,
+            TeachingSession.session_plan_item_id
+            == SessionPlanItem.id,
+        ).filter(
+            SessionPlanItem.activity_type == activity_type_filter
+        )
+
     return (
         query
         .order_by(
@@ -262,6 +275,7 @@ def get_teaching_session(
 
     teaching_session = (
         db.query(TeachingSession)
+        .options(joinedload(TeachingSession.session_plan_item))
         .join(
             ClassDivision,
             TeachingSession.class_division_id

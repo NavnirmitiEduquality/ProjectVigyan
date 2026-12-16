@@ -7,6 +7,8 @@ from app.models import (
     SessionPlanContent,
     SessionPlanItem,
     SessionPlanWeek,
+    SchoolTeacher,
+    SchoolTeacherSubject,
     TeachingSession,
     Topic,
     User,
@@ -21,6 +23,7 @@ from app.services.session_plan.service import (
     MissingLessonPlanContentError,
     SessionPlanTopicError,
     SessionPlanAccessError,
+    SessionPlanActivityError,
     SessionPlanAlreadyLinkedError,
     SessionPlanItemLockedError,
     SessionPlanService,
@@ -149,17 +152,45 @@ def create_six_item_week(
         data_origin="TEST",
     )
 
+    school_teacher = SchoolTeacher(
+        full_name=f"Session Plan Observation Target {uuid4().hex[:8]}",
+        school_id=usable_divisions[0].school_id,
+        status="ACTIVE",
+        data_origin="TEST",
+    )
+    db.add(school_teacher)
+    db.flush()
+    db.add(
+        SchoolTeacherSubject(
+            school_teacher_id=school_teacher.id,
+            subject="SCIENCE",
+            is_active=True,
+        )
+    )
+    db.flush()
+
     items = []
 
-    for index in range(6):
+    for index in range(15):
         division = usable_divisions[index % 3]
+        activity_type = (
+            "CLASSROOM"
+            if index < 6
+            else "STEM_LAB"
+            if index < 12
+            else "OBSERVATION"
+        )
 
         item = service.create_item(
             db,
             para_teacher_id=teacher.id,
             session_plan_week_id=week.id,
             class_division_id=division.id,
-            planned_date=monday() + timedelta(days=index),
+            activity_type=activity_type,
+            school_teacher_id=(
+                school_teacher.id if activity_type == "OBSERVATION" else None
+            ),
+            planned_date=monday() + timedelta(days=index // 3),
             sequence_no=index + 1,
             planned_start_time=time(10, 0),
             planned_end_time=time(10, 45),
@@ -422,7 +453,7 @@ def test_same_class_cannot_be_planned_twice_on_same_date(db):
         )
 
 
-def test_week_requires_at_least_six_items(db):
+def test_week_requires_all_activity_minimums(db):
     service = SessionPlanService()
 
     divisions = get_demo_class_divisions(db, 3)
@@ -450,7 +481,7 @@ def test_week_requires_at_least_six_items(db):
         )
 
 
-def test_week_with_six_items_is_valid(db):
+def test_week_with_all_activity_minimums_is_valid(db):
     service = SessionPlanService()
 
     divisions = get_demo_class_divisions(db, 3)
@@ -467,12 +498,67 @@ def test_week_with_six_items_is_valid(db):
         divisions,
     )
 
-    assert len(items) == 6
+    assert len(items) == 15
 
     assert service.validate_week(
         db,
         week=week,
     ) is week
+
+
+def test_week_with_fifteen_items_but_wrong_breakdown_is_invalid(db):
+    service = SessionPlanService()
+    divisions = get_demo_class_divisions(db, 3)
+    teacher = create_para_teacher(db, school_id=divisions[0].school_id)
+    week, items = create_six_item_week(db, service, teacher, divisions)
+
+    items[0].activity_type = "STEM_LAB"
+    db.flush()
+
+    with pytest.raises(
+        MinimumWeeklySessionsError,
+        match="Classroom 5/6",
+    ):
+        service.validate_week(db, week=week)
+
+
+def test_observation_activity_requires_school_teacher(db):
+    service = SessionPlanService()
+    division = get_demo_class_divisions(db, 1)[0]
+    teacher = create_para_teacher(db, school_id=division.school_id)
+    week = service.get_or_create_week(
+        db,
+        para_teacher_id=teacher.id,
+        week_start_date=monday(),
+        data_origin="TEST",
+    )
+
+    with pytest.raises(SessionPlanActivityError, match="Select the school teacher"):
+        service.create_item(
+            db,
+            para_teacher_id=teacher.id,
+            session_plan_week_id=week.id,
+            class_division_id=division.id,
+            activity_type="OBSERVATION",
+            planned_date=monday(),
+            sequence_no=1,
+            data_origin="TEST",
+        )
+
+
+def test_observation_activity_cannot_be_linked_as_teaching_session(db):
+    service = SessionPlanService()
+    divisions = get_demo_class_divisions(db, 3)
+    teacher = create_para_teacher(db, school_id=divisions[0].school_id)
+    week, items = create_six_item_week(db, service, teacher, divisions)
+    observation_item = items[-1]
+
+    with pytest.raises(SessionPlanActivityError, match="observation workflow"):
+        service.ensure_ready_for_teaching_session(
+            db,
+            para_teacher_id=teacher.id,
+            item_id=observation_item.id,
+        )
 
 
 def test_lesson_plan_content_is_required_before_teaching_session_link(db):

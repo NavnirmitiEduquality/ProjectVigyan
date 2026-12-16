@@ -11,6 +11,8 @@ from app.models import (
     School,
     SessionPlanItem,
     SessionPlanWeek,
+    SchoolTeacher,
+    SchoolTeacherSubject,
     User,
     UserAssignment,
     UserRole,
@@ -31,6 +33,7 @@ def planning_notification_fixture():
     school = None
     division = None
     teacher = None
+    school_teacher = None
     recipients = []
     extra_teachers = []
     week = None
@@ -53,6 +56,22 @@ def planning_notification_fixture():
             data_origin="TEST",
         )
         db.add(division)
+
+        school_teacher = SchoolTeacher(
+            full_name=f"Planning Observation Target {suffix}",
+            school_id=school.id,
+            status="ACTIVE",
+            data_origin="TEST",
+        )
+        db.add(school_teacher)
+        db.flush()
+        db.add(
+            SchoolTeacherSubject(
+                school_teacher_id=school_teacher.id,
+                subject="SCIENCE",
+                is_active=True,
+            )
+        )
 
         teacher = User(
             user_code=f"PN-T-{suffix}",
@@ -126,6 +145,7 @@ def planning_notification_fixture():
             "db": db,
             "school": school,
             "teacher": teacher,
+            "school_teacher": school_teacher,
             "recipients": [recipient for recipient, _ in recipients],
             "extra_teachers": extra_teachers,
             "week": week,
@@ -147,6 +167,14 @@ def planning_notification_fixture():
                 ).delete(synchronize_session=False)
                 db.query(SessionPlanWeek).filter(
                     SessionPlanWeek.id == week.id
+                ).delete(synchronize_session=False)
+
+            if school_teacher is not None:
+                db.query(SchoolTeacherSubject).filter(
+                    SchoolTeacherSubject.school_teacher_id == school_teacher.id
+                ).delete(synchronize_session=False)
+                db.query(SchoolTeacher).filter(
+                    SchoolTeacher.id == school_teacher.id
                 ).delete(synchronize_session=False)
 
             db.query(UserAssignment).filter(
@@ -218,10 +246,23 @@ def _add_planned_items(db, fixture, count):
     db.flush()
 
     for sequence in range(1, count + 1):
+        activity_type = (
+            "CLASSROOM"
+            if sequence <= 6
+            else "STEM_LAB"
+            if sequence <= 12
+            else "OBSERVATION"
+        )
         db.add(
             SessionPlanItem(
                 session_plan_week_id=week.id,
                 class_division_id=division.id,
+                activity_type=activity_type,
+                school_teacher_id=(
+                    fixture["school_teacher"].id
+                    if activity_type == "OBSERVATION"
+                    else None
+                ),
                 planned_date=date(2026, 10, 19 + (sequence - 1) % 7),
                 sequence_no=sequence,
                 data_origin="TEST",
@@ -288,6 +329,12 @@ def test_weekly_shortfall_notifies_management_and_coordinator(
         if notification.recipient_id in expected_recipient_ids
     )
     assert len(fixture_notifications) >= len(expected_recipient_ids)
+    assert any(
+        "Classroom 5/6" in notification.message
+        and "STEM lab 0/6" in notification.message
+        and "Observation 0/3" in notification.message
+        for notification in fixture_notifications
+    )
 
 
 def test_test_origin_teacher_is_excluded_from_weekly_notifications(

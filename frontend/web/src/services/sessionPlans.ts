@@ -2,6 +2,8 @@ import { getSessionToken } from './auth'
 
 const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL || '/api/v1').replace(/\/+$/, '')
 
+export type SessionPlanActivityType = 'CLASSROOM' | 'STEM_LAB' | 'OBSERVATION'
+
 export interface SessionPlanWeek {
   id: string
   para_teacher_id: string
@@ -16,6 +18,9 @@ export interface SessionPlanItem {
   id: string
   session_plan_week_id: string
   class_division_id: string
+  activity_type: SessionPlanActivityType | null
+  school_teacher_id: string | null
+  observation_id: string | null
   topic_id: string | null
   planned_date: string
   planned_start_time: string | null
@@ -71,6 +76,7 @@ export interface SessionPlanWeekDetail {
 export interface SessionPlanTeachingSession {
   id: string
   session_plan_item_id: string | null
+  activity_type: SessionPlanActivityType | null
   class_division_id: string
   para_teacher_id: string
   session_date: string
@@ -162,6 +168,8 @@ export interface SessionPlanCreateWeekInput {
 export interface SessionPlanCreateItemInput {
   session_plan_week_id: string
   class_division_id: string
+  activity_type: SessionPlanActivityType
+  school_teacher_id?: string | null
   topic_id?: string | null
   planned_date: string
   sequence_no: number
@@ -171,6 +179,8 @@ export interface SessionPlanCreateItemInput {
 
 export interface SessionPlanUpdateItemInput {
   class_division_id?: string
+  activity_type?: SessionPlanActivityType | null
+  school_teacher_id?: string | null
   topic_id?: string | null
   planned_date?: string
   sequence_no?: number
@@ -335,6 +345,7 @@ export interface TeachingSessionListFilters {
   status_filter?: string
   session_date?: string
   class_division_id?: string
+  activity_type_filter?: 'CLASSROOM' | 'STEM_LAB'
 }
 
 export const listTeachingSessions = (
@@ -350,6 +361,9 @@ export const listTeachingSessions = (
   }
   if (filters.class_division_id) {
     params.set('class_division_id', filters.class_division_id)
+  }
+  if (filters.activity_type_filter) {
+    params.set('activity_type_filter', filters.activity_type_filter)
   }
 
   const query = params.toString()

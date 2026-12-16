@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 import os
 import uuid
 from pathlib import Path
@@ -17,6 +17,8 @@ from app.models import (
     SessionPlanContent,
     SessionPlanItem,
     SessionPlanWeek,
+    SchoolTeacher,
+    SchoolTeacherSubject,
     SessionPlanAttachment,
     User,
     UserAssignment,
@@ -62,6 +64,7 @@ def session_plan_test_environment():
 
     school_ids = []
     teacher_ids = []
+    school_teacher_ids = []
 
     school_codes = {
         "PT001": f"TST-P1-{suffix}",
@@ -98,9 +101,9 @@ def session_plan_test_environment():
 
             school_ids.append(school.id)
 
-            # PT001 needs two divisions for the ordering test.
+            # PT001 needs multiple divisions for the complete activity mix.
             division_names = (
-                ["A", "B"] if code == "PT001" else ["A"]
+                ["A", "B", "C"] if code == "PT001" else ["A"]
             )
 
             for division_name in division_names:
@@ -113,6 +116,23 @@ def session_plan_test_environment():
                         data_origin="TEST",
                     )
                 )
+
+            school_teacher = SchoolTeacher(
+                full_name=f"Session Plan Observation Target {code}",
+                school_id=school.id,
+                status="ACTIVE",
+                data_origin="TEST",
+            )
+            db.add(school_teacher)
+            db.flush()
+            school_teacher_ids.append(school_teacher.id)
+            db.add(
+                SchoolTeacherSubject(
+                    school_teacher_id=school_teacher.id,
+                    subject="SCIENCE",
+                    is_active=True,
+                )
+            )
 
             teacher = User(
                 user_code=f"{code}-{suffix}",
@@ -147,6 +167,7 @@ def session_plan_test_environment():
 
             PARA_TEACHERS[code]["email"] = emails[code]
             PARA_TEACHERS[code]["school_code"] = school_code
+            PARA_TEACHERS[code]["school_teacher_id"] = str(school_teacher.id)
 
         db.commit()
 
@@ -170,6 +191,13 @@ def session_plan_test_environment():
     cleanup_db = SessionLocal()
 
     try:
+        cleanup_db.query(SchoolTeacherSubject).filter(
+            SchoolTeacherSubject.school_teacher_id.in_(school_teacher_ids)
+        ).delete(synchronize_session=False)
+        cleanup_db.query(SchoolTeacher).filter(
+            SchoolTeacher.id.in_(school_teacher_ids)
+        ).delete(synchronize_session=False)
+
         cleanup_db.query(ClassDivision).filter(
             ClassDivision.school_id.in_(school_ids)
         ).delete(synchronize_session=False)
@@ -251,10 +279,10 @@ def create_cross_teacher_content_and_attachment(
 
 
 PARA_TEACHERS = {
-    "PT001": {"email": None, "school_code": None},
-    "PT002": {"email": None, "school_code": None},
-    "PT003": {"email": None, "school_code": None},
-    "PT004": {"email": None, "school_code": None},
+    "PT001": {"email": None, "school_code": None, "school_teacher_id": None},
+    "PT002": {"email": None, "school_code": None, "school_teacher_id": None},
+    "PT003": {"email": None, "school_code": None, "school_teacher_id": None},
+    "PT004": {"email": None, "school_code": None, "school_teacher_id": None},
 }
 
 
@@ -608,6 +636,12 @@ def get_user_id_by_email(email: str) -> str:
 
 
 def get_first_class_division(token: str) -> dict:
+    divisions = get_class_divisions(token)
+    assert divisions
+    return divisions[0]
+
+
+def get_class_divisions(token: str) -> list[dict]:
     response = client.get(
         "/api/v1/class-divisions",
         headers=auth_headers(token),
@@ -618,8 +652,7 @@ def get_first_class_division(token: str) -> dict:
     divisions = response.json()
 
     assert divisions
-
-    return divisions[0]
+    return divisions
 
 
 def create_week(
@@ -648,10 +681,14 @@ def create_item(
     sequence_no: int = 1,
     planned_start_time: str | None = None,
     planned_end_time: str | None = None,
+    activity_type: str = "CLASSROOM",
+    school_teacher_id: str | None = None,
 ) -> dict:
     payload = {
         "session_plan_week_id": week_id,
         "class_division_id": class_division_id,
+        "activity_type": activity_type,
+        "school_teacher_id": school_teacher_id,
         "planned_date": planned_date,
         "sequence_no": sequence_no,
     }
@@ -961,6 +998,7 @@ def test_para_teacher_can_create_session_plan_item():
         json={
             "session_plan_week_id": week["id"],
             "class_division_id": division["id"],
+            "activity_type": "CLASSROOM",
             "planned_date": "2026-09-21",
             "sequence_no": 1,
         },
@@ -1036,6 +1074,7 @@ def test_invalid_session_plan_item_time_range_is_rejected(
         json={
             "session_plan_week_id": week["id"],
             "class_division_id": division["id"],
+            "activity_type": "CLASSROOM",
             "planned_date": "2026-09-21",
             "sequence_no": 1,
             **time_payload,
@@ -1060,6 +1099,7 @@ def test_sequence_number_must_be_positive():
         json={
             "session_plan_week_id": week["id"],
             "class_division_id": division["id"],
+            "activity_type": "CLASSROOM",
             "planned_date": "2026-09-21",
             "sequence_no": 0,
         },
@@ -1083,6 +1123,7 @@ def test_negative_sequence_number_is_rejected():
         json={
             "session_plan_week_id": week["id"],
             "class_division_id": division["id"],
+            "activity_type": "CLASSROOM",
             "planned_date": "2026-09-21",
             "sequence_no": -1,
         },
@@ -1106,6 +1147,7 @@ def test_nonexistent_class_division_returns_not_found():
             "class_division_id": (
                 "00000000-0000-0000-0000-000000000000"
             ),
+            "activity_type": "CLASSROOM",
             "planned_date": "2026-09-21",
             "sequence_no": 1,
         },
@@ -1139,6 +1181,7 @@ def test_para_teacher_cannot_create_item_for_another_school():
         json={
             "session_plan_week_id": pt001_week["id"],
             "class_division_id": pt002_division["id"],
+            "activity_type": "CLASSROOM",
             "planned_date": "2026-09-21",
             "sequence_no": 1,
         },
@@ -1166,6 +1209,7 @@ def test_client_cannot_control_item_data_origin():
         json={
             "session_plan_week_id": week["id"],
             "class_division_id": division["id"],
+            "activity_type": "CLASSROOM",
             "planned_date": "2026-09-21",
             "sequence_no": 1,
             "data_origin": "DEMO",
@@ -1192,12 +1236,34 @@ def test_item_date_must_belong_to_planning_week():
         json={
             "session_plan_week_id": week["id"],
             "class_division_id": division["id"],
+            "activity_type": "CLASSROOM",
             "planned_date": "2026-09-28",
             "sequence_no": 1,
         },
     )
 
     assert response.status_code == 400
+
+
+def test_observation_activity_requires_a_school_teacher():
+    token = login(PARA_TEACHERS["PT001"]["email"])
+    week = create_week(token)
+    division = get_first_class_division(token)
+
+    response = client.post(
+        "/api/v1/session-plans/items",
+        headers=auth_headers(token),
+        json={
+            "session_plan_week_id": week["id"],
+            "class_division_id": division["id"],
+            "activity_type": "OBSERVATION",
+            "planned_date": "2026-09-21",
+            "sequence_no": 1,
+        },
+    )
+
+    assert response.status_code == 400
+    assert "Select the school teacher" in response.json()["detail"]
 
 
 def test_duplicate_sequence_number_is_rejected():
@@ -1224,6 +1290,7 @@ def test_duplicate_sequence_number_is_rejected():
         json={
             "session_plan_week_id": week["id"],
             "class_division_id": division["id"],
+            "activity_type": "CLASSROOM",
             "planned_date": "2026-09-22",
             "sequence_no": 1,
         },
@@ -1825,55 +1892,37 @@ def test_validate_item_with_content_succeeds():
 
     week = create_week(token)
 
-    division = get_first_class_division(token)
+    divisions = get_class_divisions(token)
+    assert len(divisions) >= 3
+    item = None
 
-    item = create_item(
-        token,
-        week["id"],
-        division["id"],
-        planned_date="2026-09-21",
-        sequence_no=1,
-    )
+    for index in range(15):
+        activity_type = (
+            "CLASSROOM"
+            if index < 6
+            else "STEM_LAB"
+            if index < 12
+            else "OBSERVATION"
+        )
+        created_item = create_item(
+            token,
+            week["id"],
+            divisions[index % 3]["id"],
+            planned_date=(
+                date(2026, 9, 21) + timedelta(days=index // 3)
+            ).isoformat(),
+            sequence_no=index + 1,
+            activity_type=activity_type,
+            school_teacher_id=(
+                PARA_TEACHERS["PT001"]["school_teacher_id"]
+                if activity_type == "OBSERVATION"
+                else None
+            ),
+        )
+        if index == 0:
+            item = created_item
 
-    create_item(
-        token,
-        week["id"],
-        division["id"],
-        planned_date="2026-09-22",
-        sequence_no=2,
-    )
-
-    create_item(
-        token,
-        week["id"],
-        division["id"],
-        planned_date="2026-09-23",
-        sequence_no=3,
-    )
-
-    create_item(
-        token,
-        week["id"],
-        division["id"],
-        planned_date="2026-09-24",
-        sequence_no=4,
-    )
-
-    create_item(
-        token,
-        week["id"],
-        division["id"],
-        planned_date="2026-09-25",
-        sequence_no=5,
-    )
-
-    create_item(
-        token,
-        week["id"],
-        division["id"],
-        planned_date="2026-09-26",
-        sequence_no=6,
-    )
+    assert item is not None
 
     content_response = client.put(
         f"/api/v1/session-plans/items/{item['id']}/content",
@@ -1896,7 +1945,7 @@ def test_validate_item_with_content_succeeds():
 
     assert data["id"] == item["id"]
     assert data["session_plan_week_id"] == week["id"]
-    assert data["class_division_id"] == division["id"]
+    assert data["class_division_id"] == divisions[0]["id"]
 
 
 def test_para_teacher_cannot_validate_item_from_another_school():

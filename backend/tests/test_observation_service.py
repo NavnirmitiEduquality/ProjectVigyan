@@ -1,4 +1,4 @@
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from io import BytesIO
 from pathlib import Path
@@ -11,8 +11,18 @@ import pytest
 from PIL import Image
 
 from app.database import SessionLocal
-from app.models import ClassDivision, School, User, UserAssignment
+from app.models import (
+    ClassDivision,
+    School,
+    SchoolTeacher,
+    SchoolTeacherSubject,
+    SessionPlanItem,
+    SessionPlanWeek,
+    User,
+    UserAssignment,
+)
 from app.services.observation_service import (
+    AlreadySubmittedError,
     DocumentStorage,
     ObservationService,
     PhotoInput,
@@ -181,6 +191,114 @@ def test_para_observation_derives_target_school_and_creates_pending_report(tmp_p
         assert record.school_id == school.id
         assert record.report.status == "PENDING"
         assert record.report.observation_id == record.id
+        db.rollback()
+    finally:
+        db.close()
+
+
+def test_school_teacher_observation_completes_matching_planned_activity(
+    tmp_path: Path,
+):
+    db = SessionLocal()
+    try:
+        school = School(
+            school_code=f"OBS-PLAN-{uuid4().hex[:8]}",
+            school_name="Planned Observation School",
+            status="ACTIVE",
+            data_origin="TEST",
+        )
+        observer = User(
+            user_code=f"OBS-PT-{uuid4().hex[:8]}",
+            account_category="PARA_TEACHER",
+            full_name="Para Teacher Observer",
+            email=f"{uuid4().hex}@example.com",
+            password_hash="hash",
+            status="ACTIVE",
+            data_origin="TEST",
+        )
+        db.add_all([school, observer])
+        db.flush()
+
+        division = ClassDivision(
+            school_id=school.id,
+            class_level=5,
+            division="A",
+            status="ACTIVE",
+            data_origin="TEST",
+        )
+        school_teacher = SchoolTeacher(
+            full_name="Observed School Teacher",
+            school_id=school.id,
+            status="ACTIVE",
+            data_origin="TEST",
+        )
+        db.add_all([division, school_teacher])
+        db.flush()
+        db.add(
+            SchoolTeacherSubject(
+                school_teacher_id=school_teacher.id,
+                subject="SCIENCE",
+                is_active=True,
+            )
+        )
+
+        week_start = date(2026, 9, 21)
+        week = SessionPlanWeek(
+            para_teacher_id=observer.id,
+            week_start_date=week_start,
+            week_end_date=week_start + timedelta(days=6),
+            data_origin="TEST",
+        )
+        db.add(week)
+        db.flush()
+        plan_item = SessionPlanItem(
+            session_plan_week_id=week.id,
+            class_division_id=division.id,
+            activity_type="OBSERVATION",
+            school_teacher_id=school_teacher.id,
+            planned_date=week_start,
+            sequence_no=1,
+            data_origin="TEST",
+        )
+        db.add(plan_item)
+        db.flush()
+
+        service = ObservationService(
+            PhotoService(
+                PhotoProcessingService(),
+                LocalPrivatePhotoStorage(tmp_path / "photos"),
+            ),
+            DocumentStorage(tmp_path / "reports"),
+        )
+        operation = service.create_school_teacher_observation(
+            db,
+            observer=observer,
+            school_teacher_id=school_teacher.id,
+            class_level=5,
+            class_division_id=division.id,
+            subject="SCIENCE",
+            topic="Matter",
+            photo=photo_input(),
+            session_plan_item_id=plan_item.id,
+            data_origin="TEST",
+        )
+
+        assert operation.record.session_plan_item_id == plan_item.id
+        assert plan_item.observation_id == operation.record.id
+        assert operation.record.report.status == "PENDING"
+        with pytest.raises(AlreadySubmittedError, match="already been completed"):
+            service.create_school_teacher_observation(
+                db,
+                observer=observer,
+                school_teacher_id=school_teacher.id,
+                class_level=5,
+                class_division_id=division.id,
+                subject="SCIENCE",
+                topic="Matter",
+                photo=photo_input(),
+                session_plan_item_id=plan_item.id,
+                data_origin="TEST",
+            )
         db.rollback()
     finally:
         db.close()

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import type { CurrentUser } from '../../../services/auth'
 import {
   listClassDivisions,
@@ -48,6 +49,8 @@ const props = defineProps<{
   observationsError: string
   inspectionsError: string
 }>()
+const route = useRoute()
+const router = useRouter()
 
 const emit = defineEmits<{
   refresh: []
@@ -113,6 +116,7 @@ const successMessage = ref('')
 
 const observationTargetType = ref<ObservationTargetType>('PARA_TEACHER')
 const observationTargetId = ref('')
+const plannedObservationItemId = ref('')
 const observationDivisionId = ref('')
 const observationSubject = ref('')
 const observationTopic = ref('')
@@ -285,7 +289,7 @@ async function loadOptions(): Promise<void> {
       props.canViewObservations || props.canViewInspections
         ? listSchools()
         : Promise.resolve([]),
-      props.canViewObservations || props.canViewInspections
+      props.canViewObservations || props.canViewInspections || canCreateObservation.value
         ? listClassDivisions()
         : Promise.resolve([]),
       canViewNotifications.value
@@ -498,14 +502,28 @@ async function submitObservation(): Promise<void> {
         observationSubject.value,
         observationTopic.value.trim(),
         evidence,
+        plannedObservationItemId.value || undefined,
       )
 
     selectedDetail.value = { kind: 'observation', record }
     observationFormOpen.value = false
     observationTopic.value = ''
     observationTargetId.value = ''
+    plannedObservationItemId.value = ''
     resetObservationEvidence()
     successMessage.value = 'Classroom observation submitted.'
+    const query = { ...route.query }
+    delete query.planned_item_id
+    delete query.school_teacher_id
+    delete query.class_division_id
+    delete query.week_start
+    try {
+      await router.replace({ query })
+    } catch (routeError) {
+      successMessage.value = routeError instanceof Error
+        ? `Classroom observation submitted, but its planning link could not be cleared: ${routeError.message}`
+        : 'Classroom observation submitted, but its planning link could not be cleared.'
+    }
     emit('refresh')
     if (canViewNotifications.value) void loadNotifications()
   } catch (error) {
@@ -560,7 +578,37 @@ function openObservationForm(): void {
   resetReportForm()
   clearDetailPhoto()
   selectedDetail.value = null
+  plannedObservationItemId.value = ''
   observationFormOpen.value = true
+}
+
+async function openPlannedObservationForm(): Promise<void> {
+  const planItemId = route.query.planned_item_id
+  const schoolTeacherId = route.query.school_teacher_id
+  const classDivisionId = route.query.class_division_id
+  if (
+    typeof planItemId !== 'string'
+    || typeof schoolTeacherId !== 'string'
+    || typeof classDivisionId !== 'string'
+  ) return
+
+  activeSection.value = 'observations'
+  openObservationForm()
+  observationTargetType.value = 'SCHOOL_TEACHER'
+  observationTargetId.value = schoolTeacherId
+  plannedObservationItemId.value = planItemId
+  await nextTick()
+  observationDivisionId.value = classDivisionId
+  const topic = route.query.topic
+  if (typeof topic === 'string') observationTopic.value = topic
+
+  if (
+    !schoolTeacherTargets.value.some(target => target.id === schoolTeacherId)
+    || !observationDivisions.value.some(division => division.id === classDivisionId)
+  ) {
+    observationError.value =
+      'The planned observation target is unavailable in your authorized school scope.'
+  }
 }
 
 function openInspectionForm(): void {
@@ -866,8 +914,9 @@ function dismissForms(): void {
   inspectionError.value = ''
 }
 
-onMounted(() => {
-  void loadOptions()
+onMounted(async () => {
+  await loadOptions()
+  await openPlannedObservationForm()
 })
 
 onUnmounted(() => {
@@ -962,10 +1011,13 @@ onUnmounted(() => {
             Cancel
           </button>
         </div>
+        <p v-if="plannedObservationItemId" class="oi-description">
+          This observation is linked to a planned weekly activity.
+        </p>
 
         <label class="oi-field">
           <span>Teacher type</span>
-          <select v-model="observationTargetType" required>
+          <select v-model="observationTargetType" required :disabled="!!plannedObservationItemId">
             <option v-if="paraObservationTargets.length" value="PARA_TEACHER">Para-Teacher</option>
             <option v-if="schoolTeacherTargets.length" value="SCHOOL_TEACHER">School Teacher</option>
           </select>
@@ -973,7 +1025,7 @@ onUnmounted(() => {
 
         <label class="oi-field">
           <span>{{ observationTargetType === 'PARA_TEACHER' ? 'Para-Teacher' : 'School Teacher' }}</span>
-          <select v-model="observationTargetId" required>
+          <select v-model="observationTargetId" required :disabled="!!plannedObservationItemId">
             <option value="" disabled>Select teacher</option>
             <option
               v-for="target in selectableObservationTargets"
@@ -1001,7 +1053,8 @@ onUnmounted(() => {
 
         <label class="oi-field">
           <span>Class division</span>
-          <select v-model="observationDivisionId" required :disabled="!selectedObservationTarget">
+          <select v-model="observationDivisionId" required
+            :disabled="!selectedObservationTarget || !!plannedObservationItemId">
             <option value="" disabled>Select class division</option>
             <option
               v-for="division in observationDivisions"

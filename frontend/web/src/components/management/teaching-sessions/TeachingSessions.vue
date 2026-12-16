@@ -227,6 +227,7 @@ const lookupMessage = ref('')
 const statusFilter = ref('')
 const dateFilter = ref('')
 const classFilter = ref('')
+const activityTypeFilter = ref<'CLASSROOM' | 'STEM_LAB' | ''>('')
 
 const classOptions = computed(() =>
     [...classes.value].sort((a, b) =>
@@ -322,6 +323,13 @@ function statusLabel(status: string): string {
     return status.replaceAll('_', ' ')
 }
 
+function activityTypeLabel(activityType: SessionPlanTeachingSession['activity_type']): string {
+    if (activityType === 'CLASSROOM') return 'Classroom session'
+    if (activityType === 'STEM_LAB') return 'STEM lab session'
+    if (activityType === 'OBSERVATION') return 'School teacher observation'
+    return 'Unclassified'
+}
+
 async function loadLookups(): Promise<void> {
     lookupMessage.value = ''
 
@@ -374,6 +382,7 @@ async function loadSessions(): Promise<void> {
     if (statusFilter.value) filters.status_filter = statusFilter.value
     if (dateFilter.value) filters.session_date = dateFilter.value
     if (classFilter.value) filters.class_division_id = classFilter.value
+    if (activityTypeFilter.value) filters.activity_type_filter = activityTypeFilter.value
 
     try {
         sessions.value = await listTeachingSessions(filters)
@@ -417,8 +426,11 @@ async function loadAttendance(session: SessionPlanTeachingSession): Promise<void
 
         const savedValues: Record<string, AttendanceStatus | ''> = {}
 
+        const defaultStatus: AttendanceStatus | '' =
+            session.status === 'IN_PROGRESS' ? 'PRESENT' : ''
+
         for (const student of attendanceStudents.value) {
-            savedValues[student.id] = ''
+            savedValues[student.id] = defaultStatus
         }
 
         for (const record of attendance.records) {
@@ -1292,6 +1304,7 @@ function clearFilters(): void {
     statusFilter.value = ''
     dateFilter.value = ''
     classFilter.value = ''
+    activityTypeFilter.value = ''
     void loadSessions()
 }
 
@@ -1361,6 +1374,15 @@ watch(
                     </select>
                 </div>
 
+                <div class="filter-field">
+                    <label for="session-activity-type">Activity</label>
+                    <select id="session-activity-type" v-model="activityTypeFilter">
+                        <option value="">All activities</option>
+                        <option value="CLASSROOM">Classroom session</option>
+                        <option value="STEM_LAB">STEM lab session</option>
+                    </select>
+                </div>
+
                 <div class="filter-actions">
                     <button type="button" class="primary-button" :disabled="loading" @click="loadSessions">
                         Apply filters
@@ -1411,6 +1433,11 @@ watch(
                                         ? classLabel(selectedSession.class_division_id)
                                         : '—' }}
                                 </strong>
+                            </div>
+
+                            <div>
+                                <span class="detail-label">Activity</span>
+                                <strong>{{ activityTypeLabel(selectedSession.activity_type) }}</strong>
                             </div>
 
                             <div>
@@ -1511,7 +1538,7 @@ watch(
                                                     <select v-model="attendanceValues[student.id]"
                                                         :disabled="selectedSession.status !== 'IN_PROGRESS' || !canCreateAttendance || attendanceSaving"
                                                         aria-label="Attendance status">
-                                                        <option value="">Select</option>
+                                                        <option v-if="attendanceValues[student.id] === ''" value="">Select</option>
                                                         <option value="PRESENT">Present</option>
                                                         <option value="ABSENT">Absent</option>
                                                     </select>
@@ -1992,6 +2019,7 @@ watch(
                         <tr>
                             <th>Date</th>
                             <th>Class</th>
+                            <th>Activity</th>
                             <th>Para-teacher</th>
                             <th>Planned time</th>
                             <th>Actual time</th>
@@ -2010,6 +2038,7 @@ watch(
                                     ? classLabel(session.class_division_id)
                                     : '—' }}
                             </td>
+                            <td>{{ activityTypeLabel(session.activity_type) }}</td>
                             <td>
                                 {{ canViewTeachers
                                     ? teacherLabel(session.para_teacher_id)

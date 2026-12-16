@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import date, time, timedelta
 from uuid import UUID
 
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.models.class_division import ClassDivision
@@ -12,10 +13,21 @@ from app.models.session_plan_item import SessionPlanItem
 from app.models.session_plan_week import SessionPlanWeek
 from app.models.teaching_session import TeachingSession
 from app.models.topic import Topic
+from app.models.observation import (
+    ClassroomObservation,
+    SchoolTeacher,
+    SchoolTeacherSubject,
+)
 from app.models.user import User, UserAssignment
+from app.services.session_plan.compliance import (
+    WEEKLY_ACTIVITY_LABELS,
+    WEEKLY_ACTIVITY_MINIMUMS,
+    WEEKLY_TEACHING_MINIMUMS,
+    weekly_activity_counts,
+    weekly_teaching_minimums_met,
+)
 
 
-MIN_WEEKLY_SESSION_ITEMS = 6
 TEACHING_SESSION_STARTED_STATUS = "IN_PROGRESS"
 
 
@@ -43,6 +55,10 @@ class SessionPlanTopicError(SessionPlanError):
     """Raised when a topic is invalid for a planning item."""
 
 
+class SessionPlanActivityError(SessionPlanError):
+    """Raised when a planned activity or its target is invalid."""
+
+
 class InvalidPlanningWeekError(SessionPlanError):
     """Raised when a planning week is invalid."""
 
@@ -52,7 +68,7 @@ class InvalidPlanningDateError(SessionPlanError):
 
 
 class DuplicatePlanningItemError(SessionPlanError):
-    """Raised when the same class/division is planned twice on one date."""
+    """Raised when a class/division has duplicate teaching sessions on one date."""
 
 
 class DuplicateSequenceError(SessionPlanError):
@@ -198,18 +214,15 @@ class SessionPlanService:
         No maximum is imposed.
         """
 
-        item_count = (
-            db.query(SessionPlanItem)
-            .filter(
-                SessionPlanItem.session_plan_week_id == week.id,
+        counts = weekly_activity_counts(db, week.id)
+        if not weekly_teaching_minimums_met(counts):
+            breakdown = ", ".join(
+                f"{WEEKLY_ACTIVITY_LABELS[activity_type]} "
+                f"{counts[activity_type]}/{minimum}"
+                for activity_type, minimum in WEEKLY_TEACHING_MINIMUMS.items()
             )
-            .count()
-        )
-
-        if item_count < MIN_WEEKLY_SESSION_ITEMS:
             raise MinimumWeeklySessionsError(
-                f"At least {MIN_WEEKLY_SESSION_ITEMS} "
-                "planned sessions are required for the week."
+                f"Weekly minimums not met: {breakdown}."
             )
 
         return week
@@ -225,6 +238,8 @@ class SessionPlanService:
         para_teacher_id: UUID,
         session_plan_week_id: UUID,
         class_division_id: UUID,
+        activity_type: str | None = None,
+        school_teacher_id: UUID | None = None,
         topic_id: UUID | None = None,
         planned_date: date,
         sequence_no: int,
@@ -259,18 +274,26 @@ class SessionPlanService:
             planned_date,
         )
 
+        self._ensure_activity_target(
+            db,
+            activity_type=activity_type,
+            school_teacher_id=school_teacher_id,
+            class_division=class_division,
+        )
+
         self._ensure_topic_belongs_to_class_division(
             db,
             topic_id,
             class_division_id,
         )
 
-        self._ensure_no_duplicate_class_date(
-            db,
-            week.id,
-            class_division_id,
-            planned_date,
-        )
+        if activity_type != "OBSERVATION":
+            self._ensure_no_duplicate_class_date(
+                db,
+                week.id,
+                class_division_id,
+                planned_date,
+            )
 
         self._ensure_sequence_available(
             db,
@@ -281,6 +304,8 @@ class SessionPlanService:
         item = SessionPlanItem(
             session_plan_week_id=week.id,
             class_division_id=class_division_id,
+            activity_type=activity_type,
+            school_teacher_id=school_teacher_id,
             topic_id=topic_id,
             planned_date=planned_date,
             planned_start_time=planned_start_time,
@@ -307,6 +332,10 @@ class SessionPlanService:
         topic_id: UUID | None = None,
         topic_id_provided: bool = False,
         class_division_id: UUID | None = None,
+        activity_type: str | None = None,
+        activity_type_provided: bool = False,
+        school_teacher_id: UUID | None = None,
+        school_teacher_id_provided: bool = False,
         planned_date: date | None = None,
         sequence_no: int | None = None,
         planned_start_time: time | None = None,
@@ -359,6 +388,29 @@ class SessionPlanService:
             new_class_division_id,
         )
 
+        new_activity_type = (
+            activity_type
+            if activity_type_provided
+            else item.activity_type
+        )
+        new_school_teacher_id = (
+            school_teacher_id
+            if school_teacher_id_provided
+            else item.school_teacher_id
+        )
+        if teaching_session is not None and new_activity_type == "OBSERVATION":
+            raise SessionPlanItemLockedError(
+                "A plan item linked to a teaching session cannot be "
+                "changed to an observation activity."
+            )
+
+        self._ensure_activity_target(
+            db,
+            activity_type=new_activity_type,
+            school_teacher_id=new_school_teacher_id,
+            class_division=class_division,
+        )
+
         self._ensure_class_division_access(
             db,
             para_teacher_id,
@@ -384,14 +436,16 @@ class SessionPlanService:
         if (
             new_class_division_id != item.class_division_id
             or new_planned_date != item.planned_date
+            or new_activity_type != item.activity_type
         ):
-            self._ensure_no_duplicate_class_date(
-                db,
-                week.id,
-                new_class_division_id,
-                new_planned_date,
-                exclude_item_id=item.id,
-            )
+            if new_activity_type != "OBSERVATION":
+                self._ensure_no_duplicate_class_date(
+                    db,
+                    week.id,
+                    new_class_division_id,
+                    new_planned_date,
+                    exclude_item_id=item.id,
+                )
 
         if (
             sequence_no is not None
@@ -407,6 +461,8 @@ class SessionPlanService:
 
         item.class_division_id = new_class_division_id
         item.planned_date = new_planned_date
+        item.activity_type = new_activity_type
+        item.school_teacher_id = new_school_teacher_id
 
         if planned_start_time is not None or planned_end_time is not None:
             if planned_start_time is None or planned_end_time is None:
@@ -596,6 +652,12 @@ class SessionPlanService:
             item,
             para_teacher_id,
         )
+
+        if item.activity_type == "OBSERVATION":
+            raise SessionPlanActivityError(
+                "Observation activities must be completed through "
+                "the classroom observation workflow."
+            )
 
         existing_session = (
             db.query(TeachingSession)
@@ -851,6 +913,74 @@ class SessionPlanService:
                 "or does not belong to this class/division."
             )
 
+    @staticmethod
+    def _ensure_activity_target(
+        db: Session,
+        *,
+        activity_type: str | None,
+        school_teacher_id: UUID | None,
+        class_division: ClassDivision,
+    ) -> None:
+        if activity_type is None:
+            if school_teacher_id is not None:
+                raise SessionPlanActivityError(
+                    "A school teacher can only be selected for "
+                    "an observation activity."
+                )
+            return
+
+        if activity_type not in WEEKLY_ACTIVITY_MINIMUMS:
+            raise SessionPlanActivityError(
+                "Activity type must be CLASSROOM, STEM_LAB, or OBSERVATION."
+            )
+
+        if activity_type != "OBSERVATION":
+            if school_teacher_id is not None:
+                raise SessionPlanActivityError(
+                    "A school teacher can only be selected for "
+                    "an observation activity."
+                )
+            return
+
+        if class_division.class_level not in {5, 6, 7}:
+            raise SessionPlanActivityError(
+                "School-teacher observations can only be planned "
+                "for classes 5, 6, or 7."
+            )
+
+        if school_teacher_id is None:
+            raise SessionPlanActivityError(
+                "Select the school teacher for the observation activity."
+            )
+
+        school_teacher = (
+            db.query(SchoolTeacher)
+            .filter(
+                SchoolTeacher.id == school_teacher_id,
+                SchoolTeacher.status == "ACTIVE",
+                SchoolTeacher.school_id == class_division.school_id,
+            )
+            .first()
+        )
+        if school_teacher is None:
+            raise SessionPlanActivityError(
+                "The selected school teacher is not active in "
+                "the planned class's school."
+            )
+
+        active_subject = (
+            db.query(SchoolTeacherSubject.id)
+            .filter(
+                SchoolTeacherSubject.school_teacher_id == school_teacher_id,
+                SchoolTeacherSubject.is_active.is_(True),
+            )
+            .first()
+        )
+        if active_subject is None:
+            raise SessionPlanActivityError(
+                "The selected school teacher has no active subject."
+            )
+
     # ------------------------------------------------------------------
     # INTERNAL VALIDATION
     # ------------------------------------------------------------------
@@ -893,6 +1023,10 @@ class SessionPlanService:
                 SessionPlanItem.session_plan_week_id == week_id,
                 SessionPlanItem.class_division_id == class_division_id,
                 SessionPlanItem.planned_date == planned_date,
+                or_(
+                    SessionPlanItem.activity_type.is_(None),
+                    SessionPlanItem.activity_type != "OBSERVATION",
+                ),
             )
         )
 
@@ -903,8 +1037,8 @@ class SessionPlanService:
 
         if query.first() is not None:
             raise DuplicatePlanningItemError(
-                "The same class/division cannot be planned "
-                "more than once on the same date."
+                "A classroom or STEM lab session for this class/division "
+                "is already planned on this date."
             )
 
     @staticmethod
@@ -943,6 +1077,19 @@ class SessionPlanService:
         db: Session,
         item: SessionPlanItem,
     ) -> None:
+        observation = (
+            db.query(ClassroomObservation.id)
+            .filter(
+                ClassroomObservation.session_plan_item_id == item.id,
+            )
+            .first()
+        )
+        if observation is not None:
+            raise SessionPlanItemLockedError(
+                "The planned observation is no longer editable "
+                "because it has been completed."
+            )
+
         teaching_session = (
             db.query(TeachingSession)
             .filter(

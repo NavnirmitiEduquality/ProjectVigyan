@@ -1,9 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import type { CurrentUser } from '../../../services/auth'
 import { listClassDivisions, type ClassDivision } from '../../../services/classDivisions'
 import { listParaTeachers, type ParaTeacher } from '../../../services/teachers'
+import {
+  listObservationTargets,
+  type ObservationTarget,
+} from '../../../services/observations'
 import ManagementModal from '../schools/ManagementModal.vue'
 import {
   createTopic,
@@ -24,13 +28,19 @@ import {
   type SessionPlanContent,
   type SessionPlanItem,
   type SessionPlanAttachment,
+  type SessionPlanActivityType,
   type SessionPlanTeachingSession,
   type SessionPlanWeek,
   type Topic,
 } from '../../../services/sessionPlans'
 
 const route = useRoute()
-const MIN_WEEKLY_ITEMS = 6
+const router = useRouter()
+const WEEKLY_MINIMUMS = {
+  CLASSROOM: 6,
+  STEM_LAB: 6,
+  OBSERVATION: 3,
+} as const
 const props = defineProps<{ currentUser: CurrentUser | null }>()
 
 const hasViewAll = computed(() =>
@@ -41,7 +51,8 @@ const hasPlanningActions = computed(() =>
   canValidate.value ||
   canLinkSession.value ||
   canUpdate.value ||
-  canDelete.value
+  canDelete.value ||
+  canCreateObservation.value
 )
 
 const canView = computed(() =>
@@ -73,12 +84,24 @@ const canValidate = canUpdate
 const canViewClasses = computed(() =>
   props.currentUser?.permissions.includes('class.view') ?? false,
 )
+const canCreateObservation = computed(() =>
+  isOwnPlan.value &&
+  (props.currentUser?.permissions.includes('classroom_observation.create') ?? false),
+)
 
 const teachers = ref<ParaTeacher[]>([])
 const teachersLoading = ref(false)
 const teachersError = ref('')
-const weeklyMinimumMet = computed(() =>
-  items.value.length >= MIN_WEEKLY_ITEMS,
+const observationTargets = ref<ObservationTarget[]>([])
+const observationTargetsLoading = ref(false)
+const observationTargetsError = ref('')
+const activityCounts = computed(() => ({
+  CLASSROOM: items.value.filter(item => item.activity_type === 'CLASSROOM').length,
+  STEM_LAB: items.value.filter(item => item.activity_type === 'STEM_LAB').length,
+  OBSERVATION: items.value.filter(item => item.activity_type === 'OBSERVATION').length,
+}))
+const unclassifiedCount = computed(() =>
+  items.value.filter(item => item.activity_type === null).length,
 )
 const weekStart = ref(toDateInput(getMonday(new Date())))
 let weekRequestId = 0
@@ -96,6 +119,8 @@ const saving = ref(false)
 const formError = ref('')
 const formDate = ref('')
 const formDivisionId = ref('')
+const formActivityType = ref<SessionPlanActivityType | ''>('CLASSROOM')
+const formSchoolTeacherId = ref('')
 const formTopicId = ref('')
 const topics = ref<Topic[]>([])
 const topicsLoading = ref(false)
@@ -155,6 +180,18 @@ const availableDivisions = computed(() => divisions.value
   .filter(division => division.status === 'ACTIVE' && division.data_origin === 'PRODUCTION')
   .sort((a, b) => a.class_level - b.class_level || a.division.localeCompare(b.division)))
 const classById = computed(() => new Map(divisions.value.map(division => [division.id, division])))
+const schoolTeacherById = computed(
+  () => new Map(observationTargets.value.map(target => [target.id, target])),
+)
+const availableObservationTargets = computed(() => {
+  const schoolId = classById.value.get(formDivisionId.value)?.school_id
+  return observationTargets.value
+    .filter(target =>
+      target.teacher_type === 'SCHOOL_TEACHER'
+      && target.school_id === schoolId,
+    )
+    .sort((a, b) => a.full_name.localeCompare(b.full_name))
+})
 const formDays = computed(() => {
   const days: string[] = []
   for (let index = 0; index < 7; index += 1) days.push(addDays(weekStart.value, index))
@@ -166,11 +203,46 @@ function toDateInput(date: Date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
 }
 
+async function loadObservationTargets() {
+  if (!canCreateObservation.value) return
+
+  observationTargetsLoading.value = true
+  observationTargetsError.value = ''
+  try {
+    observationTargets.value = await listObservationTargets()
+  } catch (reason) {
+    observationTargetsError.value = serviceMessage(
+      reason,
+      'Unable to load eligible school teachers for observations.',
+    )
+  } finally {
+    observationTargetsLoading.value = false
+  }
+}
+
 function getMonday(date: Date) {
   const result = new Date(date.getFullYear(), date.getMonth(), date.getDate())
   const day = result.getDay()
   result.setDate(result.getDate() - (day === 0 ? 6 : day - 1))
   return result
+}
+
+async function openObservation(item: SessionPlanItem) {
+  if (
+    item.activity_type !== 'OBSERVATION'
+    || !item.school_teacher_id
+    || item.observation_id
+  ) return
+
+  await router.push({
+    name: 'observations-inspections',
+    query: {
+      planned_item_id: item.id,
+      school_teacher_id: item.school_teacher_id,
+      class_division_id: item.class_division_id,
+      week_start: weekStart.value,
+    },
+  })
 }
 
 function addDays(dateInput: string, days: number) {
@@ -193,6 +265,19 @@ function formatTime(value: string | null, end: string | null) {
 function divisionLabel(id: string) {
   const division = classById.value.get(id)
   return division ? `Class ${division.class_level} · ${division.division}` : 'Class/division unavailable'
+}
+
+function activityTypeLabel(activityType: SessionPlanActivityType | null) {
+  if (activityType === 'STEM_LAB') return 'STEM lab session'
+  if (activityType === 'OBSERVATION') return 'School teacher observation'
+  if (activityType === 'CLASSROOM') return 'Classroom session'
+  return 'Unclassified'
+}
+
+function schoolTeacherLabel(id: string | null) {
+  return id
+    ? schoolTeacherById.value.get(id)?.full_name ?? 'School teacher unavailable'
+    : '—'
 }
 
 function serviceMessage(reason: unknown, fallback: string) {
@@ -327,6 +412,8 @@ async function openCreate() {
   selectedItem.value = null
   formDate.value = weekStart.value
   formDivisionId.value = ''
+  formActivityType.value = 'CLASSROOM'
+  formSchoolTeacherId.value = ''
   formTopicId.value = ''
   topics.value = []
   topicsError.value = ''
@@ -343,6 +430,8 @@ function openEdit(item: SessionPlanItem) {
   selectedItem.value = item
   formDate.value = item.planned_date
   formDivisionId.value = item.class_division_id
+  formActivityType.value = item.activity_type ?? ''
+  formSchoolTeacherId.value = item.school_teacher_id ?? ''
   formTopicId.value = item.topic_id ?? ''
   topicName.value = ''
   formSequence.value = item.sequence_no
@@ -381,7 +470,14 @@ async function loadTopicsForDivision(
 
 function handleFormDivisionChange() {
   formTopicId.value = ''
+  formSchoolTeacherId.value = ''
   void loadTopicsForDivision(formDivisionId.value)
+}
+
+function handleActivityTypeChange() {
+  if (formActivityType.value !== 'OBSERVATION') {
+    formSchoolTeacherId.value = ''
+  }
 }
 
 async function addTopic() {
@@ -416,8 +512,26 @@ function closeModal() {
 async function submitItem() {
   formError.value = ''
   if (!canCreate.value && !canUpdate.value) return
+  if (!formActivityType.value) {
+    formError.value = 'Select whether this is a classroom, STEM lab, or observation activity.'
+    return
+  }
   if (!formDivisionId.value || !formDate.value || formSequence.value < 1) {
     formError.value = 'Select a class/division, date and positive sequence number.'
+    return
+  }
+  if (
+    formActivityType.value === 'OBSERVATION'
+    && !formSchoolTeacherId.value
+  ) {
+    formError.value = 'Select the school teacher for this observation.'
+    return
+  }
+  if (
+    formActivityType.value === 'OBSERVATION'
+    && !canCreateObservation.value
+  ) {
+    formError.value = 'You do not have permission to record classroom observations.'
     return
   }
   if ((formStart.value && !formEnd.value) || (!formStart.value && formEnd.value)) {
@@ -443,6 +557,10 @@ async function submitItem() {
     if (selectedItem.value) {
       await updateItem(selectedItem.value.id, {
         class_division_id: formDivisionId.value,
+        activity_type: formActivityType.value,
+        school_teacher_id: formActivityType.value === 'OBSERVATION'
+          ? formSchoolTeacherId.value
+          : null,
         ...(formTopicId.value !== (selectedItem.value.topic_id ?? '')
           ? { topic_id: formTopicId.value || null }
           : {}),
@@ -456,6 +574,10 @@ async function submitItem() {
       await createItem({
         session_plan_week_id: week.value!.id,
         class_division_id: formDivisionId.value,
+        activity_type: formActivityType.value,
+        school_teacher_id: formActivityType.value === 'OBSERVATION'
+          ? formSchoolTeacherId.value
+          : null,
         topic_id: formTopicId.value || null,
         planned_date: formDate.value,
         sequence_no: formSequence.value,
@@ -742,6 +864,7 @@ onMounted(async () => {
   await Promise.all([
     loadClasses(),
     loadTeachers(),
+    loadObservationTargets(),
   ])
 
   await loadWeek()
@@ -852,20 +975,33 @@ onMounted(async () => {
 
       <section class="planning-summary" aria-label="Weekly summary">
         <article class="planning-card">
-          <span>Sessions planned</span>
+          <span>Planned activities</span>
           <strong>{{ items.length }}</strong>
-          <small>Loaded for this week</small>
+          <small>15 minimum across categories · {{ unclassifiedCount }} unclassified</small>
         </article>
 
         <article class="planning-card">
-          <span>Weekly minimum</span>
-          <strong>{{ items.length }} / {{ MIN_WEEKLY_ITEMS }}</strong>
-          <small>
-            {{ weeklyMinimumMet
-              ? 'Minimum met'
-              : `${MIN_WEEKLY_ITEMS - items.length} more required`
-            }}
-          </small>
+          <span>Classroom sessions</span>
+          <strong>{{ activityCounts.CLASSROOM }} / {{ WEEKLY_MINIMUMS.CLASSROOM }}</strong>
+          <small>{{ activityCounts.CLASSROOM >= WEEKLY_MINIMUMS.CLASSROOM
+            ? 'Minimum met'
+            : `${WEEKLY_MINIMUMS.CLASSROOM - activityCounts.CLASSROOM} more required` }}</small>
+        </article>
+
+        <article class="planning-card">
+          <span>STEM lab sessions</span>
+          <strong>{{ activityCounts.STEM_LAB }} / {{ WEEKLY_MINIMUMS.STEM_LAB }}</strong>
+          <small>{{ activityCounts.STEM_LAB >= WEEKLY_MINIMUMS.STEM_LAB
+            ? 'Minimum met'
+            : `${WEEKLY_MINIMUMS.STEM_LAB - activityCounts.STEM_LAB} more required` }}</small>
+        </article>
+
+        <article class="planning-card">
+          <span>School teacher observations</span>
+          <strong>{{ activityCounts.OBSERVATION }} / {{ WEEKLY_MINIMUMS.OBSERVATION }}</strong>
+          <small>{{ activityCounts.OBSERVATION >= WEEKLY_MINIMUMS.OBSERVATION
+            ? 'Minimum met'
+            : `${WEEKLY_MINIMUMS.OBSERVATION - activityCounts.OBSERVATION} more required` }}</small>
         </article>
 
         <article class="planning-card">
@@ -885,7 +1021,7 @@ onMounted(async () => {
         <div class="planning-panel-heading">
           <div>
             <p class="planning-eyebrow">Weekly workspace</p>
-            <h3 id="planning-list-title">Planned sessions</h3>
+            <h3 id="planning-list-title">Planned activities</h3>
           </div>
           <span class="planning-muted">
             Showing {{ filteredItems.length }} of {{ items.length }} planned
@@ -901,6 +1037,7 @@ onMounted(async () => {
               <tr>
                 <th>Date</th>
                 <th>Seq.</th>
+                <th>Activity</th>
                 <th>Class/division</th>
                 <th>Planned time</th>
                 <th>Content</th>
@@ -912,21 +1049,39 @@ onMounted(async () => {
               <tr v-for="item in filteredItems" :key="item.id">
                 <td>{{ formatDate(item.planned_date) }}</td>
                 <td>{{ item.sequence_no }}</td>
+                <td>
+                  {{ activityTypeLabel(item.activity_type) }}
+                  <small v-if="item.activity_type === 'OBSERVATION'">
+                    {{ schoolTeacherLabel(item.school_teacher_id) }}
+                  </small>
+                </td>
                 <td>{{ divisionLabel(item.class_division_id) }}</td>
                 <td>{{ formatTime(item.planned_start_time, item.planned_end_time) }}</td>
                 <td><button class="planning-link" type="button" @click="openContent(item)">View / edit</button></td>
                 <td>
-                  <span v-if="readiness.get(item.id)" class="planning-badge"
+                  <span v-if="item.activity_type === 'OBSERVATION' && item.observation_id"
+                    class="planning-badge is-ready">Recorded</span>
+                  <span v-else-if="item.activity_type === 'OBSERVATION'" class="planning-muted">
+                    Observation pending
+                  </span>
+                  <span v-else-if="readiness.get(item.id)" class="planning-badge"
                     :class="readiness.get(item.id)?.ready ? 'is-ready' : 'is-not-ready'">
                     {{ readiness.get(item.id)?.ready ? 'Ready' : 'Not ready' }}
                   </span>
                   <span v-else class="planning-muted">Not checked</span>
                 </td>
                 <td v-if="hasPlanningActions" class="planning-actions">
-                  <button v-if="canValidate" class="planning-link" type="button"
+                  <button v-if="canValidate && item.activity_type !== 'OBSERVATION'"
+                    class="planning-link" type="button"
                     @click="validate(item)">Validate</button>
-                  <button v-if="canLinkSession" class="planning-link" type="button" :disabled="linking"
+                  <button v-if="canLinkSession && item.activity_type !== 'OBSERVATION'"
+                    class="planning-link" type="button" :disabled="linking"
                     @click="linkTeachingSession(item)">Link session</button>
+                  <button v-if="canCreateObservation && item.activity_type === 'OBSERVATION'"
+                    class="planning-link" type="button" :disabled="!!item.observation_id"
+                    @click="openObservation(item)">
+                    {{ item.observation_id ? 'Observation recorded' : 'Record observation' }}
+                  </button>
                   <button v-if="canUpdate" class="planning-link" type="button" @click="openEdit(item)">Edit</button>
                   <button v-if="canDelete" class="planning-danger" type="button"
                     @click="removeItem(item)">Delete</button>
@@ -944,12 +1099,37 @@ onMounted(async () => {
         <label>Planned date<select v-model="formDate">
             <option v-for="day in formDays" :key="day" :value="day">{{ formatDate(day) }}</option>
           </select></label>
+        <label>Activity type<select v-model="formActivityType" required @change="handleActivityTypeChange">
+            <option value="">Select activity type</option>
+            <option value="CLASSROOM">Classroom session</option>
+            <option value="STEM_LAB">STEM lab session</option>
+            <option value="OBSERVATION" :disabled="!canCreateObservation">
+              School teacher observation
+            </option>
+          </select></label>
         <label>Class/division<select v-model="formDivisionId" :disabled="loadingClasses || !availableDivisions.length"
             required @change="handleFormDivisionChange">
             <option value="">Select class/division</option>
             <option v-for="division in availableDivisions" :key="division.id" :value="division.id">Class {{
               division.class_level }} · {{ division.division }}</option>
           </select></label>
+        <label v-if="formActivityType === 'OBSERVATION'">
+          School teacher
+          <select v-model="formSchoolTeacherId"
+            :disabled="observationTargetsLoading || !availableObservationTargets.length" required>
+            <option value="">Select school teacher</option>
+            <option v-for="target in availableObservationTargets" :key="target.id" :value="target.id">
+              {{ target.full_name }}
+            </option>
+          </select>
+        </label>
+        <p v-if="observationTargetsError" class="planning-error" role="alert">
+          {{ observationTargetsError }}
+        </p>
+        <p v-else-if="formActivityType === 'OBSERVATION' && !observationTargetsLoading
+          && !availableObservationTargets.length" class="planning-muted">
+          No eligible school teachers with an active subject are available for this class's school.
+        </p>
         <label>Topic<select v-model="formTopicId" :disabled="!formDivisionId || topicsLoading || topicSaving">
             <option value="">No topic selected</option>
             <option v-for="topic in topics" :key="topic.id" :value="topic.id">{{ topic.name }}</option>

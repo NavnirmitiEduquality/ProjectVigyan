@@ -21,6 +21,7 @@ from app.models import (
     PendingReportNotification,
     SchoolTeacher,
     SchoolTeacherSubject,
+    SessionPlanItem,
     STEMInspection,
     STEMInspectionReport,
     User,
@@ -224,13 +225,33 @@ class ObservationService:
                     pass
             raise
 
-    def create_school_teacher_observation(self, db: Session, *, observer: User, school_teacher_id: UUID, class_level: int, class_division_id: UUID, subject: str, topic: str, photo: PhotoInput, data_origin: str = "PRODUCTION") -> ObservationOperation:
+    def create_school_teacher_observation(self, db: Session, *, observer: User, school_teacher_id: UUID, class_level: int, class_division_id: UUID, subject: str, topic: str, photo: PhotoInput, session_plan_item_id: UUID | None = None, data_origin: str = "PRODUCTION") -> ObservationOperation:
         teacher = db.get(SchoolTeacher, school_teacher_id)
         subject = subject.strip().upper()
         if not teacher or teacher.status != "ACTIVE":
             raise NotFoundError("Active school teacher not found.")
         if class_level not in {5, 6, 7} or not topic.strip():
             raise ValidationError("Class must be 5, 6, or 7 and topic is required.")
+        if session_plan_item_id is not None:
+            plan_item = db.get(SessionPlanItem, session_plan_item_id)
+            if not plan_item:
+                raise NotFoundError("Planned observation was not found.")
+            if (
+                plan_item.activity_type != "OBSERVATION"
+                or plan_item.school_teacher_id != school_teacher_id
+                or plan_item.class_division_id != class_division_id
+                or plan_item.session_plan_week.para_teacher_id != observer.id
+            ):
+                raise ValidationError(
+                    "Planned observation does not match the selected "
+                    "school teacher, class, and Para-Teacher."
+                )
+            if db.query(ClassroomObservation.id).filter(
+                ClassroomObservation.session_plan_item_id == plan_item.id,
+            ).first():
+                raise AlreadySubmittedError(
+                    "This planned observation has already been completed."
+                )
         configured = db.query(SchoolTeacherSubject).filter_by(
             school_teacher_id=school_teacher_id, subject=subject, is_active=True,
         ).first()
@@ -244,7 +265,9 @@ class ObservationService:
                 observer_id=observer.id, school_id=teacher.school_id,
                 school_teacher_id=school_teacher_id, class_division_id=class_division_id,
                 subject=subject, topic=topic.strip(), photo_id=created_photo.id,
-                observed_at=datetime.now(timezone.utc), data_origin=data_origin,
+                observed_at=datetime.now(timezone.utc),
+                session_plan_item_id=session_plan_item_id,
+                data_origin=data_origin,
             )
             db.add(record)
             db.flush()

@@ -17,6 +17,7 @@ from fastapi import (
 from fastapi.responses import FileResponse
 from fastapi.responses import StreamingResponse
 from pathlib import Path
+from typing import Literal
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -55,6 +56,7 @@ from app.services.session_plan.service import (
     MinimumWeeklySessionsError,
     MissingLessonPlanContentError,
     SessionPlanAccessError,
+    SessionPlanActivityError,
     SessionPlanAlreadyLinkedError,
     SessionPlanContentNotFoundError,
     SessionPlanItemLockedError,
@@ -99,6 +101,9 @@ class SessionPlanItemResponse(BaseModel):
     id: UUID
     session_plan_week_id: UUID
     class_division_id: UUID
+    activity_type: str | None
+    school_teacher_id: UUID | None
+    observation_id: UUID | None
     topic_id: UUID | None
     planned_date: date
     planned_start_time: time | None
@@ -153,6 +158,7 @@ class SessionPlanTeachingSessionResponse(BaseModel):
 
     id: UUID
     session_plan_item_id: UUID | None
+    activity_type: str | None
     class_division_id: UUID
     para_teacher_id: UUID
     session_date: date
@@ -180,6 +186,8 @@ class SessionPlanWeekCreate(BaseModel):
 class SessionPlanItemCreate(BaseModel):
     session_plan_week_id: UUID
     class_division_id: UUID
+    activity_type: Literal["CLASSROOM", "STEM_LAB", "OBSERVATION"]
+    school_teacher_id: UUID | None = None
     topic_id: UUID | None = None
     planned_date: date
     sequence_no: int = Field(gt=0)
@@ -232,6 +240,8 @@ class TopicCreate(BaseModel):
 
 class SessionPlanItemUpdate(BaseModel):
     class_division_id: UUID | None = None
+    activity_type: Literal["CLASSROOM", "STEM_LAB", "OBSERVATION"] | None = None
+    school_teacher_id: UUID | None = None
     topic_id: UUID | None = None
     planned_date: date | None = None
     sequence_no: int | None = Field(
@@ -374,7 +384,8 @@ def _raise_service_http_error(
         (
             InvalidPlanningWeekError,
             InvalidPlanningDateError,
-            SessionPlanTopicError
+            SessionPlanTopicError,
+            SessionPlanActivityError,
         ),
     ):
         raise HTTPException(
@@ -889,6 +900,8 @@ def create_session_plan_item(
             para_teacher_id=current_user.id,
             session_plan_week_id=payload.session_plan_week_id,
             class_division_id=payload.class_division_id,
+            activity_type=payload.activity_type,
+            school_teacher_id=payload.school_teacher_id,
             topic_id=payload.topic_id,
             planned_date=payload.planned_date,
             sequence_no=payload.sequence_no,
@@ -966,6 +979,12 @@ def update_session_plan_item(
             topic_id=payload.topic_id,
             topic_id_provided="topic_id" in payload.model_fields_set,
             class_division_id=payload.class_division_id,
+            activity_type=payload.activity_type,
+            activity_type_provided="activity_type" in payload.model_fields_set,
+            school_teacher_id=payload.school_teacher_id,
+            school_teacher_id_provided=(
+                "school_teacher_id" in payload.model_fields_set
+            ),
             planned_date=payload.planned_date,
             sequence_no=payload.sequence_no,
             planned_start_time=payload.planned_start_time,
