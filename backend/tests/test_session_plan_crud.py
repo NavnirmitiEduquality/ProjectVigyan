@@ -2258,3 +2258,92 @@ def test_data_manager_cannot_validate_or_link_other_teachers_item(
     )
 
     assert link_response.status_code == 403, link_response.text
+
+
+def test_get_all_session_plan_weeks_requires_authentication():
+    response = client.get("/api/v1/session-plans/weeks/2026-09-21/all")
+    assert response.status_code == 401
+
+
+def test_para_teacher_cannot_view_all_session_plan_weeks():
+    pt001_token = login(PARA_TEACHERS["PT001"]["email"])
+    response = client.get(
+        "/api/v1/session-plans/weeks/2026-09-21/all",
+        headers=auth_headers(pt001_token),
+    )
+    assert response.status_code == 403
+
+
+def test_get_all_session_plan_weeks_rejects_non_monday(
+    temporary_cross_teacher_context,
+):
+    context = temporary_cross_teacher_context
+    manager_token = login_with_password(
+        context["manager_email"],
+        context["manager_password"],
+    )
+    response = client.get(
+        "/api/v1/session-plans/weeks/2026-09-22/all",
+        headers=auth_headers(manager_token),
+    )
+    assert response.status_code == 422
+
+
+def test_data_manager_can_fetch_all_para_teachers_plans_for_week(
+    temporary_cross_teacher_context,
+):
+    context = temporary_cross_teacher_context
+    manager_token = login_with_password(
+        context["manager_email"],
+        context["manager_password"],
+    )
+
+    pt001_token = login(PARA_TEACHERS["PT001"]["email"])
+    pt002_token = login(PARA_TEACHERS["PT002"]["email"])
+    pt001_week = create_week(pt001_token, context["week_start"])
+    pt002_week = create_week(pt002_token, context["week_start"])
+    pt001_division = get_first_class_division(pt001_token)
+    pt002_division = get_first_class_division(pt002_token)
+
+    observation_item = create_item(
+        pt001_token,
+        pt001_week["id"],
+        pt001_division["id"],
+        planned_date=context["week_start"],
+        sequence_no=1,
+        activity_type="OBSERVATION",
+        school_teacher_id=PARA_TEACHERS["PT001"]["school_teacher_id"],
+    )
+    classroom_item = create_item(
+        pt002_token,
+        pt002_week["id"],
+        pt002_division["id"],
+        planned_date=context["week_start"],
+        sequence_no=1,
+        activity_type="CLASSROOM",
+    )
+
+    response = client.get(
+        f"/api/v1/session-plans/weeks/{context['week_start']}/all",
+        headers=auth_headers(manager_token),
+    )
+    assert response.status_code == 200, response.text
+    payload = response.json()
+
+    week_ids = {week["id"] for week in payload["weeks"]}
+    assert {context["week_id"], pt001_week["id"], pt002_week["id"]} <= week_ids
+
+    items_by_id = {item["id"]: item for item in payload["items"]}
+    assert context["item_id"] in items_by_id
+    assert observation_item["id"] in items_by_id
+    assert classroom_item["id"] in items_by_id
+    assert items_by_id[observation_item["id"]]["para_teacher_name"]
+    assert items_by_id[observation_item["id"]]["school_teacher_name"]
+    assert (
+        items_by_id[context["item_id"]]["para_teacher_id"]
+        == context["teacher_id"]
+    )
+    assert (
+        items_by_id[context["item_id"]]["para_teacher_name"]
+        == "Session Plan Test Teacher"
+    )

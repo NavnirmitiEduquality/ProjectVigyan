@@ -20,6 +20,9 @@ export interface SessionPlanItem {
   class_division_id: string
   activity_type: SessionPlanActivityType | null
   school_teacher_id: string | null
+  school_teacher_name?: string | null
+  para_teacher_id?: string
+  para_teacher_name?: string
   observation_id: string | null
   topic_id: string | null
   planned_date: string
@@ -70,6 +73,13 @@ export interface SessionPlanContent {
 
 export interface SessionPlanWeekDetail {
   week: SessionPlanWeek
+  items: SessionPlanItem[]
+}
+
+export interface SessionPlanAllWeeksDetail {
+  week_start_date: string
+  week_end_date: string
+  weeks: SessionPlanWeek[]
   items: SessionPlanItem[]
 }
 
@@ -276,6 +286,11 @@ export const getWeek = (weekStartDate: string, paraTeacherId?: string) => {
     `/session-plans/weeks/${weekStartDate}${query}`,
   )
 }
+
+export const getAllWeeks = (weekStartDate: string) =>
+  request<SessionPlanAllWeeksDetail>(
+    `/session-plans/weeks/${weekStartDate}/all`,
+  )
 
 export const createWeek = (input: SessionPlanCreateWeekInput) =>
   request<SessionPlanWeek>('/session-plans/weeks', {

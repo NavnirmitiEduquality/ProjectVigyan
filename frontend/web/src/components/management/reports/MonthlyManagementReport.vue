@@ -3,12 +3,14 @@ import { computed, ref, watch } from 'vue'
 import type { AcademicYear } from '../../../services/academicCalendar'
 import type { School } from '../../../services/schools'
 import {
+  exportMonthlyManagementReport,
   getMonthlyManagementReport,
   type MonthlyManagementReport as MonthlyReport,
 } from '../../../services/reporting'
 import ManagementMetricCard from '../ManagementMetricCard.vue'
 
 const props = defineProps<{
+  canExport: boolean
   academicYears: AcademicYear[]
   initialAcademicYearId: string
   schools: School[]
@@ -24,6 +26,9 @@ const selectedSchoolId = ref('')
 const report = ref<MonthlyReport | null>(null)
 const isLoading = ref(false)
 const error = ref('')
+const exportFormat = ref<'pdf' | 'xlsx'>('pdf')
+const isExporting = ref(false)
+const exportError = ref('')
 const loadedKey = ref('')
 let requestId = 0
 let cachedKey = ''
@@ -95,7 +100,18 @@ const selectionMessage = computed(() => {
 })
 
 const canLoad = computed(() =>
-  !selectionMessage.value && !props.isLoadingAcademicYears && !isLoading.value,
+  !selectionMessage.value &&
+  !props.isLoadingAcademicYears &&
+  !isLoading.value &&
+  !isExporting.value,
+)
+const canDownload = computed(() =>
+  props.canExport &&
+  !!report.value &&
+  loadedKey.value === selectionKey.value &&
+  !selectionMessage.value &&
+  !isLoading.value &&
+  !isExporting.value,
 )
 const monthLabel = computed(() => {
   const option = monthOptions.value.find(item => item.value === selectedMonth.value)
@@ -121,6 +137,7 @@ watch(selectionKey, () => {
   report.value = null
   loadedKey.value = ''
   error.value = ''
+  exportError.value = ''
   isLoading.value = false
 })
 
@@ -177,6 +194,40 @@ async function loadReport(retry = false): Promise<void> {
     if (id === requestId) isLoading.value = false
   }
 }
+
+async function downloadReport(): Promise<void> {
+  if (!canDownload.value) return
+  isExporting.value = true
+  exportError.value = ''
+  try {
+    const result = await exportMonthlyManagementReport({
+      year: Number(selectedYear.value),
+      month: selectedMonth.value,
+      academicYearId: selectedAcademicYearId.value,
+      schoolId: selectedSchoolId.value || undefined,
+      format: exportFormat.value,
+    })
+    const filename = result.filename
+      ?? `monthly-management-${selectedYear.value}-${String(selectedMonth.value).padStart(2, '0')}.${exportFormat.value}`
+    const objectUrl = URL.createObjectURL(result.blob)
+    const anchor = document.createElement('a')
+    try {
+      anchor.href = objectUrl
+      anchor.download = filename
+      document.body.appendChild(anchor)
+      anchor.click()
+    } finally {
+      anchor.remove()
+      URL.revokeObjectURL(objectUrl)
+    }
+  } catch (cause) {
+    exportError.value = cause instanceof Error
+      ? cause.message
+      : 'Unable to export the monthly management report.'
+  } finally {
+    isExporting.value = false
+  }
+}
 </script>
 
 <template>
@@ -184,7 +235,7 @@ async function loadReport(retry = false): Promise<void> {
     <div class="monthly-filters">
       <label>
         <span>Academic year</span>
-        <select v-model="selectedAcademicYearId" :disabled="isLoadingAcademicYears">
+        <select v-model="selectedAcademicYearId" :disabled="isLoadingAcademicYears || isExporting">
           <option value="">
             {{ isLoadingAcademicYears ? 'Loading academic years…' : 'Select academic year' }}
           </option>
@@ -195,7 +246,7 @@ async function loadReport(retry = false): Promise<void> {
       </label>
       <label>
         <span>Calendar year</span>
-        <select v-model="selectedYear" :disabled="!availableYears.length">
+        <select v-model="selectedYear" :disabled="!availableYears.length || isExporting">
           <option v-for="year in availableYears" :key="year" :value="String(year)">
             {{ year }}
           </option>
@@ -203,7 +254,7 @@ async function loadReport(retry = false): Promise<void> {
       </label>
       <label>
         <span>Month</span>
-        <select v-model.number="selectedMonth" :disabled="!monthOptions.length">
+        <select v-model.number="selectedMonth" :disabled="!monthOptions.length || isExporting">
           <option v-for="month in monthOptions" :key="month.value" :value="month.value">
             {{ month.label }}
           </option>
@@ -211,7 +262,7 @@ async function loadReport(retry = false): Promise<void> {
       </label>
       <label>
         <span>School (optional)</span>
-        <select v-model="selectedSchoolId" :disabled="isLoadingSchools">
+        <select v-model="selectedSchoolId" :disabled="isLoadingSchools || isExporting">
           <option value="">All authorized schools</option>
           <option v-for="school in schools" :key="school.id" :value="school.id">
             {{ school.school_name }} ({{ school.school_code }})
@@ -244,6 +295,28 @@ async function loadReport(retry = false): Promise<void> {
         {{ monthLabel }} · {{ report.period.academic_year_name }}
         <small>{{ report.period.start_date }} to {{ report.period.end_date }}</small>
       </h4>
+      <div v-if="canExport" class="monthly-export">
+        <label>
+          <span>Download format</span>
+          <select v-model="exportFormat" :disabled="isExporting">
+            <option value="pdf">PDF</option>
+            <option value="xlsx">Excel (XLSX)</option>
+          </select>
+        </label>
+        <button
+          type="button"
+          :disabled="!canDownload"
+          @click="downloadReport"
+        >
+          {{ isExporting ? 'Preparing download…' : `Download ${exportFormat.toUpperCase()}` }}
+        </button>
+      </div>
+      <p v-if="isExporting" class="monthly-state" role="status">
+        Preparing the {{ exportFormat.toUpperCase() }} report…
+      </p>
+      <p v-if="exportError" class="monthly-error" role="alert">
+        {{ exportError }}
+      </p>
 
       <section aria-labelledby="monthly-attendance-title">
         <h4 id="monthly-attendance-title">Attendance</h4>
@@ -462,6 +535,21 @@ async function loadReport(retry = false): Promise<void> {
   gap: 12px;
 }
 
+.monthly-export {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 10px;
+}
+
+.monthly-export label {
+  display: grid;
+  gap: 6px;
+  color: var(--ov-text-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
 .monthly-filters label {
   display: grid;
   gap: 6px;
@@ -472,6 +560,8 @@ async function loadReport(retry = false): Promise<void> {
 
 .monthly-filters select,
 .monthly-filters button,
+.monthly-export select,
+.monthly-export button,
 .monthly-error button {
   min-height: 40px;
   padding: 8px 10px;
@@ -483,12 +573,14 @@ async function loadReport(retry = false): Promise<void> {
 }
 
 .monthly-filters button,
+.monthly-export button,
 .monthly-error button {
   cursor: pointer;
   font-weight: 600;
 }
 
 .monthly-filters button:disabled,
+.monthly-export button:disabled,
 .monthly-error button:disabled {
   cursor: not-allowed;
   opacity: 0.6;

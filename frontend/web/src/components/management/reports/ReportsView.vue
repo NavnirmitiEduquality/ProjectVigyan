@@ -129,7 +129,7 @@ const exportScope = computed(() => {
   const type = exportReportType.value
   if (type === 'assessment') {
     return assessmentId.value
-      ? `Selected assessment ID: ${assessmentId.value}`
+      ? 'Selected assessment'
       : 'Select an assessment in Assessment Reports to export.'
   }
 
@@ -181,13 +181,19 @@ const exportScope = computed(() => {
 const exportScopeNote = computed(() => {
   const type = exportReportType.value
   if (type === 'assessment') {
-    return 'Only the selected assessment is exported; shared report filters do not apply.'
+    return 'PDF and Excel include assessment analysis, baseline/endline comparison and midline status; CSV contains the clean student-results table.'
   }
   if (type === 'attendance') {
     return 'Para-Teacher, student search/selection, and page controls are not applied to this export.'
   }
-  if (type === 'evidence' && props.filters.paraTeacherId) {
-    return 'The displayed evidence summary is not filtered by Para-Teacher; that filter is omitted from this export.'
+  if (type === 'evidence') {
+    const notes = [
+      'Photos are embedded in PDF and Excel downloads; CSV contains evidence rows without images.',
+    ]
+    if (props.filters.paraTeacherId) {
+      notes.push('The Para-Teacher filter is not applied.')
+    }
+    return notes.join(' ')
   }
   if (['schools', 'classes', 'students', 'para_teachers'].includes(type)) {
     const notes = ['Monitoring search and pagination are not applied.']
@@ -715,7 +721,7 @@ function setParaTeacher(event: Event): void {
         <span class="material-symbols-outlined" aria-hidden="true">assignment</span>
         <div>
           <h3 id="report-assessment-detail-title">Assessment Reports</h3>
-          <p>Assessment results, import quality and baseline-to-endline comparison.</p>
+          <p>Assessment results, import quality, baseline/endline comparison and midline progress.</p>
         </div>
       </div>
       <AssessmentReporting
@@ -758,6 +764,7 @@ function setParaTeacher(event: Event): void {
         </div>
       </div>
       <MonthlyManagementReport
+        :can-export="canExport"
         :academic-years="academicYears"
         :initial-academic-year-id="filters.academicYearId"
         :schools="schools"

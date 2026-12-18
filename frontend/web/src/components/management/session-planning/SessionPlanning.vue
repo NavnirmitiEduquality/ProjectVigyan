@@ -15,6 +15,7 @@ import {
   createTeachingSession,
   createWeek,
   deleteItem,
+  getAllWeeks,
   getContent,
   getWeek,
   listTopics,
@@ -59,8 +60,14 @@ const canView = computed(() =>
   props.currentUser?.permissions.includes('session_plan.view') ?? false,
 )
 
-const selectedTeacherId = ref(props.currentUser?.user_id ?? '')
+const selectedTeacherId = ref(
+  hasViewAll.value ? '' : (props.currentUser?.user_id ?? ''),
+)
+const isAllTeachers = computed(() =>
+  hasViewAll.value && !selectedTeacherId.value,
+)
 const isOwnPlan = computed(() =>
+  Boolean(props.currentUser?.user_id) &&
   selectedTeacherId.value === props.currentUser?.user_id,
 )
 
@@ -106,7 +113,9 @@ const unclassifiedCount = computed(() =>
 const weekStart = ref(toDateInput(getMonday(new Date())))
 let weekRequestId = 0
 const week = ref<SessionPlanWeek | null>(null)
+const weeks = ref<SessionPlanWeek[]>([])
 const items = ref<SessionPlanItem[]>([])
+const plannedTeacherCount = computed(() => weeks.value.length)
 const divisions = ref<ClassDivision[]>([])
 const loading = ref(false)
 const loadingClasses = ref(false)
@@ -149,7 +158,11 @@ let topicsRequestId = 0
 const weekEnd = computed(() => week.value?.week_end_date ?? addDays(weekStart.value, 6))
 const weekLabel = computed(() => `${formatDate(weekStart.value)} – ${formatDate(weekEnd.value)}`)
 const sortedItems = computed(() => items.value.slice().sort((a, b) =>
-  a.planned_date.localeCompare(b.planned_date) || a.sequence_no - b.sequence_no))
+  a.planned_date.localeCompare(b.planned_date) ||
+  (isAllTeachers.value
+    ? (a.para_teacher_name ?? '').localeCompare(b.para_teacher_name ?? '')
+    : 0) ||
+  a.sequence_no - b.sequence_no))
 const selectedDivisionFilter = ref('')
 const selectedWeekdayFilter = ref('')
 
@@ -180,6 +193,9 @@ const availableDivisions = computed(() => divisions.value
   .filter(division => division.status === 'ACTIVE' && division.data_origin === 'PRODUCTION')
   .sort((a, b) => a.class_level - b.class_level || a.division.localeCompare(b.division)))
 const classById = computed(() => new Map(divisions.value.map(division => [division.id, division])))
+const teacherNameById = computed(
+  () => new Map(teachers.value.map(teacher => [teacher.id, teacher.full_name])),
+)
 const schoolTeacherById = computed(
   () => new Map(observationTargets.value.map(target => [target.id, target])),
 )
@@ -274,10 +290,18 @@ function activityTypeLabel(activityType: SessionPlanActivityType | null) {
   return 'Unclassified'
 }
 
-function schoolTeacherLabel(id: string | null) {
-  return id
-    ? schoolTeacherById.value.get(id)?.full_name ?? 'School teacher unavailable'
-    : '—'
+function paraTeacherLabel(item: SessionPlanItem) {
+  return item.para_teacher_name
+    ?? (item.para_teacher_id ? teacherNameById.value.get(item.para_teacher_id) : undefined)
+    ?? 'Para-Teacher'
+}
+
+function schoolTeacherLabel(item: SessionPlanItem) {
+  return item.school_teacher_name
+    ?? (item.school_teacher_id
+      ? schoolTeacherById.value.get(item.school_teacher_id)?.full_name
+      : undefined)
+    ?? 'School teacher unavailable'
 }
 
 function serviceMessage(reason: unknown, fallback: string) {
@@ -327,16 +351,27 @@ async function loadWeek() {
   const requestedWeek = weekStart.value
   const requestedTeacher = selectedTeacherId.value
 
-  if (!requestedTeacher) return
+  if (!isAllTeachers.value && !requestedTeacher) return
 
   loading.value = true
   error.value = ''
   missingWeek.value = false
   week.value = null
+  weeks.value = []
   items.value = []
   readiness.value = new Map()
 
   try {
+    if (isAllTeachers.value) {
+      const result = await getAllWeeks(requestedWeek)
+
+      if (requestId !== weekRequestId) return
+
+      weeks.value = result.weeks
+      items.value = result.items
+      return
+    }
+
     const result = await getWeek(
       requestedWeek,
       requestedTeacher === props.currentUser.user_id
@@ -347,6 +382,7 @@ async function loadWeek() {
     if (requestId !== weekRequestId) return
 
     week.value = result.week
+    weeks.value = [result.week]
     items.value = result.items
   } catch (reason) {
     if (requestId !== weekRequestId) return
@@ -357,6 +393,7 @@ async function loadWeek() {
       (reason as { status?: number }).status === 404
     ) {
       week.value = null
+      weeks.value = []
       items.value = []
       missingWeek.value = true
     } else {
@@ -826,7 +863,7 @@ watch(
   () => props.currentUser?.user_id,
   userId => {
     if (userId) {
-      selectedTeacherId.value = userId
+      selectedTeacherId.value = hasViewAll.value ? '' : userId
       void loadWeek()
     }
   },
@@ -855,8 +892,8 @@ onMounted(async () => {
     weekStart.value = requestedWeek
   }
 
-  if (hasViewAll.value && requestedTeacherId) {
-    selectedTeacherId.value = requestedTeacherId
+  if (hasViewAll.value) {
+    selectedTeacherId.value = requestedTeacherId || ''
   } else if (props.currentUser) {
     selectedTeacherId.value = props.currentUser.user_id
   }
@@ -912,8 +949,8 @@ onMounted(async () => {
           <span>Para-Teacher</span>
 
           <select v-model="selectedTeacherId" :disabled="teachersLoading" @change="changeTeacher(selectedTeacherId)">
-            <option :value="currentUser?.user_id">
-              My plan — {{ currentUser?.full_name }}
+            <option value="">
+              All para-teachers
             </option>
 
             <option v-for="teacher in teachers" :key="teacher.id" :value="teacher.id">
@@ -950,7 +987,9 @@ onMounted(async () => {
       </p>
 
       <p v-if="!isOwnPlan" class="planning-filter-note">
-        Read-only management view — changes are disabled for another teacher's plan.
+        {{ isAllTeachers
+          ? "Read-only management view — showing all Para-Teachers' weekly plans."
+          : "Read-only management view — changes are disabled for another teacher's plan." }}
       </p>
     </section>
     <section v-if="!canView" class="planning-restricted" role="status">
@@ -977,29 +1016,38 @@ onMounted(async () => {
         <article class="planning-card">
           <span>Planned activities</span>
           <strong>{{ items.length }}</strong>
-          <small>15 minimum across categories · {{ unclassifiedCount }} unclassified</small>
+          <small v-if="isAllTeachers">
+            {{ plannedTeacherCount }} Para-Teacher{{ plannedTeacherCount === 1 ? '' : 's' }} with plans · {{ unclassifiedCount }} unclassified
+          </small>
+          <small v-else>15 minimum across categories · {{ unclassifiedCount }} unclassified</small>
         </article>
 
         <article class="planning-card">
           <span>Classroom sessions</span>
-          <strong>{{ activityCounts.CLASSROOM }} / {{ WEEKLY_MINIMUMS.CLASSROOM }}</strong>
-          <small>{{ activityCounts.CLASSROOM >= WEEKLY_MINIMUMS.CLASSROOM
+          <strong v-if="isAllTeachers">{{ activityCounts.CLASSROOM }}</strong>
+          <strong v-else>{{ activityCounts.CLASSROOM }} / {{ WEEKLY_MINIMUMS.CLASSROOM }}</strong>
+          <small v-if="isAllTeachers">6 per Para-Teacher minimum</small>
+          <small v-else>{{ activityCounts.CLASSROOM >= WEEKLY_MINIMUMS.CLASSROOM
             ? 'Minimum met'
             : `${WEEKLY_MINIMUMS.CLASSROOM - activityCounts.CLASSROOM} more required` }}</small>
         </article>
 
         <article class="planning-card">
           <span>STEM lab sessions</span>
-          <strong>{{ activityCounts.STEM_LAB }} / {{ WEEKLY_MINIMUMS.STEM_LAB }}</strong>
-          <small>{{ activityCounts.STEM_LAB >= WEEKLY_MINIMUMS.STEM_LAB
+          <strong v-if="isAllTeachers">{{ activityCounts.STEM_LAB }}</strong>
+          <strong v-else>{{ activityCounts.STEM_LAB }} / {{ WEEKLY_MINIMUMS.STEM_LAB }}</strong>
+          <small v-if="isAllTeachers">6 per Para-Teacher minimum</small>
+          <small v-else>{{ activityCounts.STEM_LAB >= WEEKLY_MINIMUMS.STEM_LAB
             ? 'Minimum met'
             : `${WEEKLY_MINIMUMS.STEM_LAB - activityCounts.STEM_LAB} more required` }}</small>
         </article>
 
         <article class="planning-card">
           <span>School teacher observations</span>
-          <strong>{{ activityCounts.OBSERVATION }} / {{ WEEKLY_MINIMUMS.OBSERVATION }}</strong>
-          <small>{{ activityCounts.OBSERVATION >= WEEKLY_MINIMUMS.OBSERVATION
+          <strong v-if="isAllTeachers">{{ activityCounts.OBSERVATION }}</strong>
+          <strong v-else>{{ activityCounts.OBSERVATION }} / {{ WEEKLY_MINIMUMS.OBSERVATION }}</strong>
+          <small v-if="isAllTeachers">3 per Para-Teacher minimum</small>
+          <small v-else>{{ activityCounts.OBSERVATION >= WEEKLY_MINIMUMS.OBSERVATION
             ? 'Minimum met'
             : `${WEEKLY_MINIMUMS.OBSERVATION - activityCounts.OBSERVATION} more required` }}</small>
         </article>
@@ -1011,9 +1059,11 @@ onMounted(async () => {
         </article>
       </section>
 
-      <section v-if="missingWeek" class="planning-empty">
+      <section v-if="missingWeek && !isAllTeachers" class="planning-empty">
         <h3>No planning week exists</h3>
-        <p>The selected week has not been created for your account.</p>
+        <p>{{ isOwnPlan
+          ? 'The selected week has not been created for your account.'
+          : 'The selected week has not been created for this Para-Teacher.' }}</p>
         <button v-if="canCreate" class="planning-primary" type="button" @click="openCreate">Create week and add
           session</button>
       </section>
@@ -1029,13 +1079,16 @@ onMounted(async () => {
         </div>
         <p v-if="loading" class="planning-muted" role="status">Loading planning week…</p>
         <div v-else-if="!filteredItems.length" class="planning-empty">
-          No sessions match the selected filters.
+          {{ isAllTeachers && !items.length
+            ? 'No Para-Teacher planning weeks have been created for the selected week.'
+            : 'No sessions match the selected filters.' }}
         </div>
         <div v-else class="planning-table-wrap">
           <table class="planning-table">
             <thead>
               <tr>
                 <th>Date</th>
+                <th v-if="isAllTeachers">Para-Teacher</th>
                 <th>Seq.</th>
                 <th>Activity</th>
                 <th>Class/division</th>
@@ -1048,11 +1101,12 @@ onMounted(async () => {
             <tbody>
               <tr v-for="item in filteredItems" :key="item.id">
                 <td>{{ formatDate(item.planned_date) }}</td>
+                <td v-if="isAllTeachers">{{ paraTeacherLabel(item) }}</td>
                 <td>{{ item.sequence_no }}</td>
                 <td>
                   {{ activityTypeLabel(item.activity_type) }}
                   <small v-if="item.activity_type === 'OBSERVATION'">
-                    {{ schoolTeacherLabel(item.school_teacher_id) }}
+                    {{ schoolTeacherLabel(item) }}
                   </small>
                 </td>
                 <td>{{ divisionLabel(item.class_division_id) }}</td>

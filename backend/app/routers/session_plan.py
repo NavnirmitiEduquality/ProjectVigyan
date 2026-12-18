@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from uuid import UUID
 import re
 from urllib.parse import quote
@@ -38,6 +38,7 @@ from app.dependencies import (
 from app.models import (
     ClassDivision,
     Role,
+    SchoolTeacher,
     UserAssignment,
     UserRole,
     SessionPlanContent,
@@ -103,6 +104,7 @@ class SessionPlanItemResponse(BaseModel):
     class_division_id: UUID
     activity_type: str | None
     school_teacher_id: UUID | None
+    school_teacher_name: str | None = None
     observation_id: UUID | None
     topic_id: UUID | None
     planned_date: date
@@ -112,6 +114,18 @@ class SessionPlanItemResponse(BaseModel):
     data_origin: str
     created_at: datetime
     updated_at: datetime
+
+
+class SessionPlanWeekOverviewItemResponse(SessionPlanItemResponse):
+    para_teacher_id: UUID
+    para_teacher_name: str
+
+
+class SessionPlanAllWeeksResponse(BaseModel):
+    week_start_date: date
+    week_end_date: date
+    weeks: list[SessionPlanWeekResponse]
+    items: list[SessionPlanWeekOverviewItemResponse]
 
 
 class TopicResponse(BaseModel):
@@ -720,6 +734,164 @@ def create_topic(
 
 
 
+def _serialize_plan_item(
+    item: SessionPlanItem,
+    school_teacher_name: str | None = None,
+) -> SessionPlanItemResponse:
+    return SessionPlanItemResponse(
+        id=item.id,
+        session_plan_week_id=item.session_plan_week_id,
+        class_division_id=item.class_division_id,
+        activity_type=item.activity_type,
+        school_teacher_id=item.school_teacher_id,
+        school_teacher_name=school_teacher_name,
+        observation_id=item.observation_id,
+        topic_id=item.topic_id,
+        planned_date=item.planned_date,
+        planned_start_time=item.planned_start_time,
+        planned_end_time=item.planned_end_time,
+        sequence_no=item.sequence_no,
+        data_origin=item.data_origin,
+        created_at=item.created_at,
+        updated_at=item.updated_at,
+    )
+
+
+@router.get(
+    "/weeks/{week_start_date}/all",
+    response_model=SessionPlanAllWeeksResponse,
+)
+def get_all_session_plan_weeks(
+    week_start_date: date,
+    current_user: User = Depends(
+        require_permission("session_plan.view_all")
+    ),
+    db: Session = Depends(get_db),
+):
+    """
+    Get all active Para-Teachers' planning weeks and items for a Monday week.
+
+    Restricted to the caller's authorized schools when school-scoped.
+    """
+
+    service = _service()
+    try:
+        service._ensure_monday(week_start_date)
+    except InvalidPlanningWeekError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        ) from exc
+
+    week_end_date = week_start_date + timedelta(days=6)
+    authorized_school_ids = get_authorized_school_ids(current_user, db)
+
+    if authorized_school_ids is not None and not authorized_school_ids:
+        return SessionPlanAllWeeksResponse(
+            week_start_date=week_start_date,
+            week_end_date=week_end_date,
+            weeks=[],
+            items=[],
+        )
+
+    week_query = (
+        db.query(SessionPlanWeek, User)
+        .join(User, User.id == SessionPlanWeek.para_teacher_id)
+        .join(UserRole, UserRole.user_id == User.id)
+        .join(Role, Role.id == UserRole.role_id)
+        .filter(
+            SessionPlanWeek.week_start_date == week_start_date,
+            User.account_category == "PARA_TEACHER",
+            User.status == "ACTIVE",
+            UserRole.is_active.is_(True),
+            Role.code == "PARA_TEACHER",
+        )
+    )
+
+    if authorized_school_ids is not None:
+        overlapping_assignment = (
+            db.query(UserAssignment.id)
+            .filter(
+                UserAssignment.user_id == User.id,
+                UserAssignment.is_active.is_(True),
+                UserAssignment.start_date <= week_end_date,
+                (
+                    UserAssignment.end_date.is_(None)
+                    | (UserAssignment.end_date >= week_start_date)
+                ),
+                (
+                    (UserAssignment.scope_type == "PROJECT")
+                    | (
+                        (UserAssignment.scope_type == "SCHOOL")
+                        & UserAssignment.school_id.in_(authorized_school_ids)
+                    )
+                ),
+            )
+            .exists()
+        )
+        week_query = week_query.filter(overlapping_assignment)
+
+    week_rows = week_query.order_by(
+        User.full_name,
+        SessionPlanWeek.id,
+    ).all()
+
+    if not week_rows:
+        return SessionPlanAllWeeksResponse(
+            week_start_date=week_start_date,
+            week_end_date=week_end_date,
+            weeks=[],
+            items=[],
+        )
+
+    weeks_by_id = {week.id: (week, teacher) for week, teacher in week_rows}
+
+    items_query = (
+        db.query(SessionPlanItem, SchoolTeacher.full_name)
+        .join(
+            ClassDivision,
+            SessionPlanItem.class_division_id == ClassDivision.id,
+        )
+        .outerjoin(
+            SchoolTeacher,
+            SessionPlanItem.school_teacher_id == SchoolTeacher.id,
+        )
+        .filter(
+            SessionPlanItem.session_plan_week_id.in_(weeks_by_id.keys()),
+        )
+    )
+    if authorized_school_ids is not None:
+        items_query = items_query.filter(
+            ClassDivision.school_id.in_(authorized_school_ids)
+        )
+
+    item_rows = items_query.all()
+    item_rows.sort(
+        key=lambda row: (
+            row[0].planned_date,
+            weeks_by_id[row[0].session_plan_week_id][1].full_name.casefold(),
+            row[0].sequence_no,
+            str(row[0].id),
+        )
+    )
+
+    overview_items = [
+        SessionPlanWeekOverviewItemResponse(
+            **_serialize_plan_item(item, school_teacher_name).model_dump(),
+            para_teacher_id=weeks_by_id[item.session_plan_week_id][1].id,
+            para_teacher_name=weeks_by_id[item.session_plan_week_id][1].full_name,
+        )
+        for item, school_teacher_name in item_rows
+    ]
+
+    return SessionPlanAllWeeksResponse(
+        week_start_date=week_start_date,
+        week_end_date=week_end_date,
+        weeks=[week for week, _ in week_rows],
+        items=overview_items,
+    )
+
+
 @router.get(
     "/weeks/{week_start_date}",
     response_model=SessionPlanWeekDetailResponse,
@@ -773,10 +945,14 @@ def get_session_plan_week(
     )
 
     items_query = (
-        db.query(SessionPlanItem)
+        db.query(SessionPlanItem, SchoolTeacher.full_name)
         .join(
             ClassDivision,
             SessionPlanItem.class_division_id == ClassDivision.id,
+        )
+        .outerjoin(
+            SchoolTeacher,
+            SessionPlanItem.school_teacher_id == SchoolTeacher.id,
         )
         .filter(
             SessionPlanItem.session_plan_week_id == week.id,
@@ -785,9 +961,9 @@ def get_session_plan_week(
 
     if authorized_school_ids is not None:
         if not authorized_school_ids:
-            items = []
+            item_rows = []
         else:
-            items = (
+            item_rows = (
                 items_query
                 .filter(ClassDivision.school_id.in_(authorized_school_ids))
                 .order_by(
@@ -797,7 +973,7 @@ def get_session_plan_week(
                 .all()
             )
     else:
-        items = (
+        item_rows = (
             items_query
             .order_by(
                 SessionPlanItem.planned_date,
@@ -808,7 +984,10 @@ def get_session_plan_week(
 
     return SessionPlanWeekDetailResponse(
         week=week,
-        items=items,
+        items=[
+            _serialize_plan_item(item, school_teacher_name)
+            for item, school_teacher_name in item_rows
+        ],
     )
 
 

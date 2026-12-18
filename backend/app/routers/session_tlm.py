@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from datetime import datetime
 from decimal import Decimal
-from pathlib import Path
 from typing import Literal
 from uuid import UUID
 
@@ -26,12 +25,9 @@ from app.dependencies import (
     require_school_access,
 )
 from app.models import SessionTLM, TeachingSession, TLM, User, Photo
-from app.services.photo.processing import (
-    MAX_FILE_SIZE_BYTES,
-    PhotoProcessingService,
-)
+from app.services.photo.factory import create_photo_service
+from app.services.photo.processing import MAX_FILE_SIZE_BYTES
 from app.services.photo.service import PhotoService
-from app.services.photo.storage.local import LocalPrivatePhotoStorage
 from app.services.session_tlm.service import (
     DuplicateTLMError,
     InactiveTLMError,
@@ -115,26 +111,7 @@ class SessionTLMListResponse(BaseModel):
 
 
 def _get_photo_service() -> PhotoService:
-    """
-    Construct the application PhotoService.
-
-    V1 uses private local filesystem storage.
-    The storage location can later be replaced by object storage
-    without changing SessionTLM business logic.
-    """
-
-    processing_service = PhotoProcessingService()
-
-    storage_root = Path("storage") / "photos"
-
-    storage = LocalPrivatePhotoStorage(
-        storage_root,
-    )
-
-    return PhotoService(
-        processing_service=processing_service,
-        storage=storage,
-    )
+    return create_photo_service()
 
 
 def _get_session(

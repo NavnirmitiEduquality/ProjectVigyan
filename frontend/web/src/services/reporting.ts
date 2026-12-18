@@ -874,6 +874,82 @@ export interface MonthlyManagementRequest {
   schoolId?: string
 }
 
+export interface MonthlyManagementExportRequest extends MonthlyManagementRequest {
+  format: 'xlsx' | 'pdf'
+}
+
+export const exportMonthlyManagementReport = async (
+  request: MonthlyManagementExportRequest,
+): Promise<ReportExportDownload> => {
+  const token = getSessionToken()
+  if (!token) {
+    throw new Error('Your session is missing. Please sign in again.')
+  }
+
+  const params = new URLSearchParams({
+    year: String(request.year),
+    month: String(request.month),
+    academic_year_id: request.academicYearId,
+    file_format: request.format,
+  })
+  if (request.schoolId) params.set('school_id', request.schoolId)
+
+  let response: Response
+  try {
+    response = await fetch(
+      `${apiBaseUrl}/reporting/monthly-management/export?${params.toString()}`,
+      {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: request.format === 'pdf'
+            ? 'application/pdf'
+            : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        },
+      },
+    )
+  } catch {
+    throw new Error('Unable to reach the reporting service.')
+  }
+
+  if (response.status === 401) {
+    throw new Error('Your session has expired. Please sign in again.')
+  }
+  if (response.status === 403) {
+    throw new Error('You do not have permission to export reporting data.')
+  }
+  if (!response.ok) {
+    throw new Error(await exportErrorMessage(response))
+  }
+
+  const contentType = response.headers.get('content-type') ?? ''
+  const mediaType = contentType.split(';', 1)[0].trim().toLowerCase()
+  const expectedMediaType = request.format === 'pdf'
+    ? 'application/pdf'
+    : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+  if (
+    mediaType !== expectedMediaType &&
+    mediaType !== 'application/octet-stream'
+  ) {
+    throw new Error(
+      'The reporting service returned an unexpected file type; the report was not downloaded.',
+    )
+  }
+
+  let blob: Blob
+  try {
+    blob = await response.blob()
+  } catch {
+    throw new Error('Unable to read the exported report file.')
+  }
+
+  return {
+    blob,
+    filename: responseFilename(response.headers.get('content-disposition')),
+    contentType: contentType || blob.type,
+  }
+}
+
 export const getMonthlyManagementReport = async (
   request: MonthlyManagementRequest,
 ): Promise<MonthlyManagementReport> => {

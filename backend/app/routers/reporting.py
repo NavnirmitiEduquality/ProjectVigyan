@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from calendar import monthrange
 from collections.abc import Callable
 from datetime import date
@@ -18,6 +19,7 @@ from app.dependencies import (
 )
 from app.models import (
     ClassDivision,
+    Photo,
     SessionEvidence,
     Student,
     TeachingSession,
@@ -46,7 +48,12 @@ from app.services.reporting.delivery import (
     get_delivery_trend,
 )
 from app.services.reporting.engagement import get_engagement_report
-from app.services.reporting.exports import metadata, report_bytes
+from app.services.reporting.exports import (
+    build_monthly_management_export,
+    build_report_summary,
+    metadata,
+    report_bytes,
+)
 from app.services.reporting.monitoring import (
     get_para_teacher_monitoring,
     get_class_monitoring,
@@ -54,6 +61,7 @@ from app.services.reporting.monitoring import (
     get_student_monitoring,
 )
 from app.services.reporting.tlm import get_tlm_report
+from app.services.photo.factory import create_photo_service
 
 
 router = APIRouter(
@@ -62,6 +70,7 @@ router = APIRouter(
 )
 
 _EXPORT_PAGE_SIZE = 100
+logger = logging.getLogger(__name__)
 
 
 def _collect_export_pages(
@@ -137,7 +146,7 @@ def _session_export_rows(db: Session, filters: ReportingFilters) -> list[dict]:
 
 def _evidence_export_rows(db: Session, filters: ReportingFilters) -> list[dict]:
     query = (
-        db.query(SessionEvidence, TeachingSession, ClassDivision)
+        db.query(SessionEvidence, TeachingSession, ClassDivision, School)
         .join(
             TeachingSession,
             TeachingSession.id == SessionEvidence.teaching_session_id,
@@ -172,14 +181,111 @@ def _evidence_export_rows(db: Session, filters: ReportingFilters) -> list[dict]:
             "evidence_id": evidence.id,
             "session_id": session.id,
             "school_id": division.school_id,
+            "school_name": school.school_name,
+            "class_level": division.class_level,
+            "division": division.division,
+            "session_date": session.session_date,
+            "session_status": session.status,
             "created_at": evidence.created_at,
             "photo_id": evidence.photo_id,
+            "photo_attached": True,
+            "photo_status": "Recorded",
         }
-        for evidence, session, division in query.order_by(
+        for evidence, session, division, school in query.order_by(
             SessionEvidence.created_at,
             SessionEvidence.id,
         ).all()
     ]
+
+
+def _read_evidence_photos(
+    db: Session,
+    rows: list[dict],
+) -> tuple[list[dict], int]:
+    if not rows:
+        return [], 0
+
+    photo_ids = {row["photo_id"] for row in rows}
+    photo_records = (
+        db.query(Photo)
+        .filter(
+            Photo.id.in_(photo_ids),
+            Photo.data_origin == "PRODUCTION",
+            Photo.photo_category == "SESSION_EVIDENCE",
+            Photo.content_type == "image/jpeg",
+        )
+        .all()
+    )
+    photos_by_id = {photo.id: photo for photo in photo_records}
+    photo_service = create_photo_service()
+    attachments = []
+    unavailable_count = 0
+
+    for row in rows:
+        photo = photos_by_id.get(row["photo_id"])
+        if photo is None:
+            logger.warning(
+                "Evidence photo could not be found for report export (photo_id=%s).",
+                row["photo_id"],
+            )
+            row["photo_attached"] = False
+            row["photo_status"] = "Unavailable"
+            unavailable_count += 1
+            continue
+        try:
+            image_bytes = photo_service.read_photo(photo.storage_key)
+        except (FileNotFoundError, OSError, ValueError) as exc:
+            logger.warning(
+                "Evidence photo could not be read for report export (photo_id=%s): %s",
+                photo.id,
+                exc,
+            )
+            row["photo_attached"] = False
+            row["photo_status"] = "Unavailable"
+            unavailable_count += 1
+            continue
+
+        row["photo_attached"] = True
+        row["photo_status"] = "Attached"
+
+        class_name = (
+            f"Class {row['class_level']}"
+            if row["class_level"] is not None
+            else "Class unavailable"
+        )
+        if row["division"]:
+            class_name = f"{class_name} {row['division']}"
+        attachments.append({
+            "caption": (
+                f"{row['school_name']} · {class_name} · "
+                f"Session {row['session_date']}"
+            ),
+            "image_bytes": image_bytes,
+        })
+    return attachments, unavailable_count
+
+
+def _assessment_score_distribution(results: list[dict]) -> dict[str, int]:
+    bands = {
+        "0-39%": 0,
+        "40-59%": 0,
+        "60-79%": 0,
+        "80-100%": 0,
+    }
+    for result in results:
+        percentage = result.get("percentage")
+        if result.get("is_absent") or percentage is None:
+            continue
+        score = float(percentage)
+        if score < 40:
+            bands["0-39%"] += 1
+        elif score < 60:
+            bands["40-59%"] += 1
+        elif score < 80:
+            bands["60-79%"] += 1
+        else:
+            bands["80-100%"] += 1
+    return bands
 
 
 class AttendanceGroupItem(BaseModel):
@@ -667,18 +773,79 @@ def export_report(
         class_division_id=class_division_id,
         para_teacher_id=para_teacher_id,
     )
+    summary = None
+    sections = []
+    photos = []
+    assessment = None
     if report_type == "assessment":
         if assessment_id is None:
             raise HTTPException(status_code=422, detail="assessment_id is required.")
         try:
-            report = get_assessment_report(
+            assessment = get_assessment_report(
                 db,
                 assessment_id,
                 filters.authorized_school_ids,
             )
         except LookupError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
-        items = report["results"]
+        items = assessment["results"]
+        longitudinal = get_longitudinal_report(
+            db,
+            assessment_id,
+            filters.authorized_school_ids,
+        )
+        summary = {
+            "Assessment": assessment["name"],
+            "Assessment type": assessment["assessment_type"].title(),
+            "Assessment date": assessment["assessment_date"],
+            "Assessment status": assessment["status"],
+            "Maximum marks": assessment["maximum_marks"],
+            "Students assessed": assessment["valid_submitted_results"],
+            "Absent students": assessment["absent_students"],
+            "Average marks": assessment["average_marks"],
+            "Average score (%)": assessment["average_percentage"],
+            "Participation (%)": assessment["participation_percentage"],
+            "Eligible students": assessment["eligible_students"],
+            "score_distribution": _assessment_score_distribution(items),
+        }
+        sections = [
+            {
+                "title": "Baseline and endline comparison (matched students)",
+                "rows": [{
+                    "matched_students": longitudinal["matched_students"],
+                    "baseline_average_percentage": longitudinal[
+                        "average_baseline_percentage"
+                    ],
+                    "endline_average_percentage": longitudinal[
+                        "average_endline_percentage"
+                    ],
+                    "average_percentage_point_change": longitudinal[
+                        "average_percentage_point_change"
+                    ],
+                }],
+            },
+            {
+                "title": "Midline assessments (all valid submitted results)",
+                "rows": [
+                    {
+                        "assessment": (
+                            f"Midline {midline['sequence_no']} · {midline['name']}"
+                            if midline["sequence_no"] > 0
+                            else midline["name"]
+                        ),
+                        "assessment_date": midline["assessment_date"],
+                        "status": midline["status"],
+                        "valid_submitted_results": midline[
+                            "valid_submitted_results"
+                        ],
+                        "absent_students": midline["absent_students"],
+                        "average_marks": midline["average_marks"],
+                        "average_percentage": midline["average_percentage"],
+                    }
+                    for midline in longitudinal["midline_assessments"]
+                ],
+            },
+        ]
     elif report_type == "attendance":
         attendance_filters = AttendanceFilter(
             authorized_school_ids=filters.authorized_school_ids,
@@ -718,31 +885,65 @@ def export_report(
         items = _session_export_rows(db, filters)
     elif report_type == "evidence":
         items = _evidence_export_rows(db, filters)
+        unavailable_photo_count = 0
+        if file_format in {"pdf", "xlsx"}:
+            photos, unavailable_photo_count = _read_evidence_photos(db, items)
+        summary = build_report_summary(report_type, items)
+        summary["Photos embedded"] = len(photos)
+        summary["Unavailable photo files"] = unavailable_photo_count
     else:
         items = _run_domain_report(report_type, db, filters, group_by)["items"]
-    applied_filters = {
-        "academic_year_id": (
-            str(academic_year_id) if academic_year_id else None
+    if summary is None:
+        summary = build_report_summary(report_type, items)
+
+    scope_school_id = (
+        assessment["school_id"] if assessment is not None else school_id
+    )
+    scope_year_id = (
+        assessment["academic_year_id"]
+        if assessment is not None
+        else academic_year_id
+    )
+    scope_division = (
+        db.get(ClassDivision, class_division_id)
+        if class_division_id is not None
+        else None
+    )
+    scope_year = db.get(AcademicYear, scope_year_id) if scope_year_id else None
+    scope_school = db.get(School, scope_school_id) if scope_school_id else None
+    scope_para_teacher = db.get(User, para_teacher_id) if para_teacher_id else None
+    scope_filters = {
+        "academic_year": scope_year.name if scope_year else None,
+        "school": scope_school.school_name if scope_school else None,
+        "para_teacher": (
+            scope_para_teacher.full_name if scope_para_teacher else None
+        ),
+        "class_division": (
+            (
+                f"Class {scope_division.class_level} {scope_division.division}"
+                if scope_division.class_level is not None
+                else f"Division {scope_division.division}"
+            )
+            if scope_division is not None
+            else (
+                f"Class {assessment['class_level']}"
+                if assessment is not None and assessment["class_level"]
+                else None
+            )
         ),
         "start_date": start_date.isoformat() if start_date else None,
         "end_date": end_date.isoformat() if end_date else None,
-        "school_id": str(school_id) if school_id else None,
-        "class_division_id": (
-            str(class_division_id) if class_division_id else None
+        "group_by": (
+            group_by.replace("_", " ").title()
+            if report_type in {"attendance", "delivery", "engagement", "tlm"}
+            else None
         ),
-        "para_teacher_id": (
-            str(para_teacher_id) if para_teacher_id else None
-        ),
-        "assessment_id": str(assessment_id) if assessment_id else None,
-        "group_by": group_by,
-        "file_format": file_format,
+        "assessment": assessment["name"] if assessment is not None else None,
     }
-
-    if report_type == "assessment":
-        applied_filters["assessment"] = (
-            report.get("name")
-            or str(assessment_id)
-        )
+    if assessment is not None:
+        scope_filters["reporting_period"] = assessment["name"]
+    elif scope_filters["academic_year"]:
+        scope_filters["reporting_period"] = scope_filters["academic_year"]
 
     payload, media_type, extension = report_bytes(
         report_type,
@@ -750,9 +951,12 @@ def export_report(
         metadata(
             report_type,
             current_user.user_code,
-            applied_filters,
+            scope_filters,
         ),
         file_format,
+        summary=summary,
+        sections=sections,
+        photos=photos,
     )
     return Response(
         content=payload,
@@ -765,14 +969,13 @@ def export_report(
     )
 
 
-@router.get("/monthly-management")
-def get_monthly_management_report(
-    year: int = Query(..., ge=2000, le=2100),
-    month: int = Query(..., ge=1, le=12),
-    academic_year_id: UUID = Query(...),
-    school_id: UUID | None = Query(None),
-    current_user: User = Depends(require_permission("report.view")),
-    db: Session = Depends(get_db),
+def _monthly_management_report_data(
+    db: Session,
+    year: int,
+    month: int,
+    academic_year_id: UUID,
+    school_id: UUID | None,
+    current_user: User,
 ):
     # Derive calendar-month boundaries.
     start_date = date(year, month, 1)
@@ -893,3 +1096,73 @@ def get_monthly_management_report(
             "events": assessment_events,
         },
     }
+
+
+@router.get("/monthly-management")
+def get_monthly_management_report(
+    year: int = Query(..., ge=2000, le=2100),
+    month: int = Query(..., ge=1, le=12),
+    academic_year_id: UUID = Query(...),
+    school_id: UUID | None = Query(None),
+    current_user: User = Depends(require_permission("report.view")),
+    db: Session = Depends(get_db),
+):
+    return _monthly_management_report_data(
+        db,
+        year,
+        month,
+        academic_year_id,
+        school_id,
+        current_user,
+    )
+
+
+@router.get("/monthly-management/export")
+def export_monthly_management_report(
+    year: int = Query(..., ge=2000, le=2100),
+    month: int = Query(..., ge=1, le=12),
+    academic_year_id: UUID = Query(...),
+    school_id: UUID | None = Query(None),
+    file_format: Literal["xlsx", "pdf"] = "xlsx",
+    current_user: User = Depends(require_permission("report.export")),
+    db: Session = Depends(get_db),
+):
+    report = _monthly_management_report_data(
+        db,
+        year,
+        month,
+        academic_year_id,
+        school_id,
+        current_user,
+    )
+    summary, overview_rows, sections = build_monthly_management_export(report)
+    school = db.get(School, school_id) if school_id is not None else None
+    scope_filters = {
+        "academic_year": report["period"]["academic_year_name"],
+        "school": school.school_name if school is not None else None,
+        "reporting_period": date(year, month, 1).strftime("%B %Y"),
+        "start_date": report["period"]["start_date"].isoformat(),
+        "end_date": report["period"]["end_date"].isoformat(),
+    }
+    payload, media_type, extension = report_bytes(
+        "monthly_management",
+        overview_rows,
+        metadata(
+            "monthly_management",
+            current_user.user_code,
+            scope_filters,
+        ),
+        file_format,
+        summary=summary,
+        sections=sections,
+    )
+    return Response(
+        content=payload,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": (
+                "attachment; filename="
+                f'"monthly-management-{year}-{month:02d}-report.{extension}"'
+            )
+        },
+    )

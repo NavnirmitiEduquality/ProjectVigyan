@@ -470,11 +470,23 @@ def test_week_requires_all_activity_minimums(db):
         divisions,
     )
 
-    # Remove the sixth item so the week contains only five sessions.
+    # Removing an observation item leaves teaching minimums (6/6) intact.
     db.delete(items[-1])
     db.flush()
 
-    with pytest.raises(MinimumWeeklySessionsError):
+    assert service.validate_week(
+        db,
+        week=week,
+    ) is week
+
+    # Removing a STEM lab item drops teaching sessions to 5/6 and must fail.
+    db.delete(items[11])
+    db.flush()
+
+    with pytest.raises(
+        MinimumWeeklySessionsError,
+        match="STEM lab 5/6",
+    ):
         service.validate_week(
             db,
             week=week,

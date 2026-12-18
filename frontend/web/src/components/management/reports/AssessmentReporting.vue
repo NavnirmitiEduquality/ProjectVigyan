@@ -164,6 +164,7 @@ function typeLabel(type: AssessmentType): string {
 function statusLabel(status: string): string {
   if (status === 'SUBMITTED') return 'Submitted'
   if (status === 'DRAFT') return 'Draft'
+  if (status === 'READY_FOR_SUBMISSION') return 'In progress · ready for submission'
   return status
 }
 
